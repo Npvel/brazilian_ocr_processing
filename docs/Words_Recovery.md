@@ -6,7 +6,7 @@
 |---|---|
 | **Component** | `words_recovery.py` (called by `structure_ocr.process(data, words=...)`) |
 | **Input** | the Stage-1 rows + the reciTAL words layer (`GET /files/{id}/words/`: every word of every page with its box) |
-| **Output** | the same structured JSON, with recovered cells / lines / labels flagged `source` / `label_source: "ocr_words"` |
+| **Output** | the same structured JSON, with recovered cells / lines / labels flagged `source` / `label_source: "ocr_words"`; outside the header zones, figure periods set from the column's printed header (step 2c'', `period_header`) |
 | **Status** | **ON by default** (user decision 2026-11-12), pluggable: without the layer the pipeline runs the words-free fallback, exactly. reciTAL confirmed the layer in production on 2026-11-05 (§2a). |
 | **Related** | [`OCR_Table_Reconstruction.md`](OCR_Table_Reconstruction.md) (Stage 1), [`SBS_Labelling.md`](SBS_Labelling.md) |
 
@@ -82,6 +82,24 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
    column is taken from the adjacent page when both print the same statement and EVERY column of the page
    is a column of the neighbour at the same x with the same period.
 7. **METADATA.** `DURATION` missing → Serasa «COMPREENDE NN MES(ES)» → `normalized_months`.
+8. **COLUMN PERIOD FROM THE PRINTED HEADER** (Stage-1 step 2c'', `apply_header_periods`, 2026-11-12). This
+   is the one place where the module SETS a period.
+   - **When:** it runs right after the zones, before the recovery above, so the recovery grid inherits the
+     corrected periods.
+   - **What:** outside the zones, every figure takes the period its column's header prints — a date, a year
+     or a range compared with the closing date / DURATION. `period_src` keeps the provider tag,
+     `period_header` the header text.
+   - **Guards:**
+     - a header line has ≥ 2 dated items and nothing else over the figure area (no figure, no running text);
+     - its N / N-1 items alternate;
+     - one table per header, down to the next header-like or text line;
+     - every figure column of the table stands under exactly one item.
+   - **Why:** agent 6051 swaps the inner columns of 4-column tables (ALUBAR p10, Cibra). Details and
+     measurements — `OCR_Table_Reconstruction.md`, Step 2c''; `CLAUDE.md` #33.
+   - **Agreement with the zones:** 2.075 / 2.075 zoned figures of the 18 audit documents; zone figures are
+     never changed.
+   - **Counters:** `header_period_lines`, `header_period_columns`, `header_period_set`, `header_zone_agree`,
+     `header_zone_conflict`.
 
 ### Guards (each counted in `report["words"]`)
 
@@ -114,7 +132,7 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
 
 | Metric | without words | with words |
 |---|---|---|
-| figures on paper missing from the output (`missW`) | 1,289 | 255 |
+| figures on paper missing from the output (`missW`) | 1,289 | 255 (208 with step 2c'', 2026-11-12) |
 | recovered cells / new lines / labels | — | 1,116 / 148 / 627 |
 | golden cells (eye-verified) | 18 / 25 | **25 / 25** (all 7 `fix: words`) |
 | Excel rows balance / income / cash flow | 913 / 459 / 445 | 920 / 461 / 467 |

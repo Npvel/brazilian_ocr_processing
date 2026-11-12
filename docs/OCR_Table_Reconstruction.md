@@ -385,9 +385,10 @@ The output is a single JSON object with two top-level keys: `metadata` and `stat
 | Field | Type | Meaning |
 |---|---|---|
 | `account_type` | string \| null | Reporting basis: `Controladora`, `Consolidado`, … or `null` if the page has no header. From the header zone of the figure's column where the header is unambiguous (Step 2c'), else from the header over its pair (Step 5). |
-| `period` | string | `AMOUNT_N` (current) or `AMOUNT_N-1` (prior) — from the source `label`, corrected by the column grid (Step 2c) or set by the header zone (Step 2c'); `AMOUNT_N-2` = the older column of a three-column balance (Step 2d, never exported). |
+| `period` | string | `AMOUNT_N` (current) or `AMOUNT_N-1` (prior) — from the source `label`, corrected by the column grid (Step 2c), set by the header zone (Step 2c') or, outside the zones, by the column's printed header (Step 2c'', words layer); `AMOUNT_N-2` = the older column of a three-column balance (Step 2d, never exported). |
 | `value` | string | The figure in Brazilian notation (e.g. `"6.886.721"`, `"(106.057.746)"`) — as recognized unless a rewrite below applies. |
-| `period_corrected` / `period_src` | bool / string | Only when Step 2c / 2c' / 2d overrode the provider's tag; `period_src` = the original tag. |
+| `period_corrected` / `period_src` | bool / string | Only when Step 2c / 2c' / 2c'' / 2d overrode the provider's tag; `period_src` = the original tag. |
+| `period_header` | string | Only when Step 2c'' set the period: the column-header text that proved it («2025», «31/12/2024», «01/01/2025 à 30/06/2025»). |
 | `account_type_corrected` / `account_type_src` | bool / string \| null | Only when the header zone (Step 2c') gave another perspective than the pair rule would; `account_type_src` = the pair rule's perspective. |
 | `value_raw` | string | Only when `value` was rewritten: US notation, a debit/credit suffix (Step 5), a sign or dash repair (Step 5b) — the token exactly as recognized. |
 | `sign_corrected` / `dash_corrected`, `proof` | bool / string | Step 5b repaired a lost minus / a dash read as «1»; `proof` = the equation (e.g. `6.01.02 = Σ 6.01.02.xx`, `subtotal 'Total do patrimônio líquido'`). |
@@ -417,6 +418,7 @@ flowchart TD
     D4 --> E[Step 2b: route orphans by panel + named row above<br/>then one label:null row per visual line]
     E --> E2[Step 2c: period from the column grid]
     E2 --> E3[Step 2c': header zones<br/>unambiguous CLOSING_DATE + ACCOUNT_TYPE header<br/>-> period + perspective of each column]
+    E3 --> E4[Step 2c'': outside the zones<br/>period of each column from its printed<br/>year / date - OCR words layer]
     C --> F[Step 3: Collect ACCOUNT_TYPE headers per page]
     G[Step 4: Attach CODE_VALUE if present] --> H
     C --> G
@@ -441,6 +443,7 @@ flowchart TD
 | 6 | Step 2b — unnamed rows | `materialize_orphans` |
 | 7 | Step 2c — period from the column grid | `correct_periods_by_column_grid` |
 | 7b | **Step 2c' — header zones** (period + perspective from an unambiguous header) | `apply_header_zones` |
+| 7c | **Step 2c'' — column period from the printed header** (words layer; outside the zones) | `words_recovery.apply_header_periods` |
 | 8 | **Step 2d — three-column balance** | `resolve_extra_period_column` |
 | 9 | Step 4 — codes | `attach_codes` |
 | 10 | Step 4b — wrapped names | `merge_wrapped_labels` |
@@ -569,6 +572,65 @@ headers are zoned. TWO_COL, ITR, SERASA and UPPERCASE have no zones. Effect: Cib
 4 / 16 / 8 / 8 → 1 / 1 / 1 / 1 (variants A–D, the remaining one is the K6 dash). The other 34 documents are
 unchanged in the Excel, `sbs_fields`, golden cells and identities; one JSON cell changed (Raízen p82), and it
 is correct.
+
+### Step 2c'' — Column period from the printed header (`words_recovery.apply_header_periods`)
+
+Runs right after the zones, only when the OCR words layer is given (production default); without it — or
+without `words_recovery.py` — it does not run and the words-free output is unchanged.
+
+**Why.** Agent 6051 (`AMOUNT_N-1` made a primary label of `ONLY_AMOUNT`, every figure its own subgroup)
+tags every figure on its own, without binding it to the column header. In tables of four figure columns
+(Controladora N | N-1 | Consolidado N | N-1) it loses the alternation in the two inner columns, for runs of
+consecutive lines:
+- ALUBAR p10: 17 Consolidado 2025 figures tagged `N-1`;
+- Cibra: 11 Controladora 2023 tagged `N` and 8 Consolidado 2024 tagged `N-1`;
+- 2-column tables: 0 errors on 602 figures.
+
+The zones corrected those tags. Outside them nothing did: Step 2c ignores singletons by design. Simulated
+without zones, all 19 ALUBAR errors reached the Excel.
+
+**Rule.** The period is a property of the column, and the header prints it. For every page panel:
+1. Header items are read from the words layer over the panel's figure area:
+   - dates `31/12/2024`, `C-30/09/2024`;
+   - years `2025`;
+   - ranges `01/01/2025 à 30/06/2025`.
+2. Each item gets a period, compared with the metadata:
+
+   | Header item | Period |
+   |---|---|
+   | = closing date / closing year / DURATION range | N |
+   | the same day one year earlier, the previous year-end (interim balance, Serasa B), the range one year earlier | N-1 |
+   | anything else: quarter range, older year, `01/01` opening balance, Serasa A | OTHER — left unchanged |
+
+3. A HEAD is a line with ≥ 2 dated items and nothing else over the figure area:
+   - no figure — that is a data row;
+   - no lowercase word of running text — Nissan p38: «… em 31 de dezembro de 2024 e 2023 é como segue» stood
+     over a matrix of provision types.
+
+   Its N / N-1 items must alternate: «2024 | 2023 | 2023» resolves nothing, and restated balances stay with
+   Step 2d.
+4. One TABLE per head: the figures printed below it, down to the next boundary. A boundary is another dated
+   header line (even with one item — Cibra p33 «Ano | 2024 (*)») or a line of running text. Columns of tables
+   stacked on one page never merge.
+5. Every figure column of that table must stand under exactly one item, else nothing is resolved:
+   - a «2024 | 2023» line over 2 of the 5 columns of a matrix;
+   - an item over two columns.
+6. Every figure of the table outside a zone takes its column's period. Zone figures are never changed; the
+   step only counts `header_zone_agree` / `header_zone_conflict`.
+
+**Provenance and counters.**
+- cell: `period_corrected`, `period_src` (the provider tag), `period_header` (the header text);
+- report: `words.header_period_lines`, `header_period_columns`, `header_period_set`;
+- the words-recovery grid runs after this step and inherits the corrected periods.
+
+**Effect (2026-11-12).**
+- On the 18 audit documents header and zones agree on 2.075 / 2.075 zoned figures, 0 conflicts.
+- 0 exported Excel cells and 0 `sbs_fields` changed on the 22-PDF corpus and the 18 audit documents.
+- The corrections fall on note pages, each checked against its page words: Raízen p51 / p147, ALUBAR
+  p32 / p45 / p46, 1Q26 p59 (+16 Consolidado cells the words step could then recover), Entrepay p28, Dom p32,
+  São Salvador p69 / p80.
+- Corpus period / grid conflicts 62 → 52.
+- With the zones switched off, ALUBAR's Excel is 211 / 211 right with this step alone.
 
 ### Step 2d — Balance printed in three columns (`resolve_extra_period_column`)
 

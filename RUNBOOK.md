@@ -207,7 +207,8 @@ command**, not part of `structure_ocr.py`.
 metadata (extract → normalize; words metadata when the layer is there; provider tag)
 → Step 1  row anchors → panels → STAGE 2 page classification (columns per panel)
 → Step 1b detach off-line figures → 2 place ONLY_AMOUNT → 2b unnamed rows
-→ Step 2c period from the column grid → 2c' header zones → 2d three-column balance (N | N-1 | opening)
+→ Step 2c period from the column grid → 2c' header zones → 2c'' column period from the printed header (words layer)
+→ 2d three-column balance (N | N-1 | opening)
 → Step 4  codes → 4b wrapped names (A / B / C / D) → 4d header lines → 4e DRA / DMPL / DVA (ITR)
 → number format, unit from centavos → words recovery (default; skipped without the layer) → 4c Serasa zone
 → Step 3  ACCOUNT_TYPE headers → 5 assembly (perspectives, D/C suffixes, US notation, flags)
@@ -371,7 +372,8 @@ Flags worth knowing when reading a JSON (full list: `docs/Pipeline_Overview.md` 
 |---|---|---|
 | cell | `value_raw` | the token as the OCR read it, whenever `value` was rewritten (US notation, D/C suffix, sign / dash repair) |
 | cell | `sign_corrected` / `dash_corrected` + `proof` | a lost minus / a dash read as «1», repaired because the code tree or a subtotal proves it (a dash also on the income statement) |
-| cell | `period_corrected` + `period_src`; period `AMOUNT_N-2` | the column grid / the header zone / the three-column proof changed the provider's period; `AMOUNT_N-2` = an extra older column, never exported |
+| cell | `period_corrected` + `period_src`; period `AMOUNT_N-2` | the column grid / the header zone / the column's printed header / the three-column proof changed the provider's period; `AMOUNT_N-2` = an extra older column, never exported |
+| cell | `period_header` | step 2c'' set the period from this column-header text («2025», «31/12/2024», «01/01/2025 à 30/06/2025») |
 | cell | `account_type_corrected` + `account_type_src` | the header zone gave another perspective than the pair rule |
 | row | `label_parts` + `label_wrapped` | a name printed over several lines, merged (type A / B / C / D) |
 | row | `needs_review` | some step was unsure — the reason in words is the «Review» column of the Excel / Streamlit (`selection.review_reason`) |
@@ -422,6 +424,7 @@ Counters worth a look: `columns.dc_suffix_signed` (debit / credit suffixes), `co
 `rows.non_figure_line`, `rows.serasa_analysis`, `rows.xband_mixed`, `only_amount.lst_detached`,
 `only_amount.period_corrected`, `only_amount.zone_panels` / `only_amount.zone_period_set` /
 `account_type.zone` / `account_type.zone_type_changed` (header zones, step 2c'),
+`words.header_period_lines` / `_columns` / `_set`, `words.header_zone_agree` / `header_zone_conflict` (column period from the printed header, step 2c''),
 `only_amount.extra_column_resolved` (three-column balance),
 `sbs.fields_valued` / `sbs.identity_ok` / `sbs.identity_failed` (`sbs_fields`).
 
@@ -519,7 +522,8 @@ re-run Stage 3 (§5.8) so outputs pick up the new aliases.
 > `totalLiabilitiesAmount` **on purpose** (resolved arithmetically). Add captions in `EXTRA_ALIASES` of
 > `build_sbs_mapping.py` (+ `EXTRA_SCOPE` for a source-less field; a current / non-current caption also in
 > the twin group's shared list) or in `labels_OLD.yaml`, then rebuild. A field in `STRICT_SCOPE` is never
-> kept outside its statements (today `provisions`: the cash-flow «Provisões para riscos…» is a flow). 6
+> kept outside its statements (`provisions`: the cash-flow «Provisões para riscos…» is a flow;
+> `depreciationAmount`, since 2026-11-12: a balance «(-) Amortização …» line is the accumulated amount). 6
 > fields carry a `needs_review` note in the mapping (semantic overrides vs the Indian-label hint).
 >
 > **User decisions 2026-11-05** (`CLAUDE.md` #32): `provisions` = IAS 37 liability provisions only
@@ -743,7 +747,8 @@ symptom comes back, the rule named in the Fix column is the place to look (step 
 | A figure sits on the neighbour line / a row shows the figures of the line above | Provider bound the name to the wrong line, or the old fixed 0.012 tolerance | Fixed 2026-11 (Stage-1 Steps 1b + page-pitch tolerance). Check `only_amount.lst_detached` / `lst_rebound_*` in the report; harness metric `offln`. |
 | A value appears in the wrong year column | Provider period tag wrong in rows with empty cells; single-value ONLY_AMOUNT always tagged `AMOUNT_N` | Fixed 2026-11 (Step 2c, column grid wins): such cells carry `period_corrected` + `period_src`; harness metric `perGr`. |
 | A Consolidado cell shows the Controladora figure of the other year (Cibra p7: TOTAL DO PASSIVO E PL 2024 = 2.433.930 = Contr. 2023), or a Conso 2024 figure sits in the 2023 column | An `ONLY_AMOUNT` pair jumped an empty column, or agent 6051 tagged a Conso 2024 single `N-1`. Step 2c and the pair rule then mis-place the figure | Fixed 2026-11-05 (step 2c', header zones): where `CLOSING_DATE` + `ACCOUNT_TYPE` frames make the header unambiguous, the column's zone decides. Look for `period_src` / `account_type_src` on the cell, `_match: "zone"` with `--debug`, report `only_amount.zone_panels`. No zone on the page: see the next row. |
-| The header is printed but no zone is built (in the `--debug` output no cell of the page has `_match: "zone"`) | Not unambiguous: a perspective header in the form title (ITR), no type header at all (2-col, Serasa), two tables on the page, a date frame centred over a wide column (MBP p14) | By design: Step 2c and the pair rule stand there. The reason per page and panel is the `status` that `structure_ocr.build_header_zones` returns (`no_type_header`, `ncols_mismatch`, `type_header_inside_table`, `header_not_over_pair`, `pair_dates`, `n_right_of_n1`, …). The conditions are in Stage-1 doc §6, Step 2c'. |
+| The header is printed but no zone is built (in the `--debug` output no cell of the page has `_match: "zone"`) | Not unambiguous: a perspective header in the form title (ITR), no type header at all (2-col, Serasa), two tables on the page, a date frame centred over a wide column (MBP p14) | By design: the PERIOD then comes from step 2c'' (the column's printed year / date, words layer) wherever the table's own header prints one per column; the perspective from the pair rule. The zone reason per page and panel is the `status` that `structure_ocr.build_header_zones` returns (`no_type_header`, `ncols_mismatch`, `type_header_inside_table`, `header_not_over_pair`, `pair_dates`, `n_right_of_n1`, …); conditions in Stage-1 doc §6, Step 2c' / 2c''. |
+| A year column of a zone-less page (2-col, ITR, Serasa, a DFP whose header builds no zone) holds the other year's figure — agent 6051 | 6051 tags every figure on its own and swaps the inner columns of 4-column tables (ALUBAR p10, Cibra) | Fixed 2026-11-12 (step 2c'', words layer): the column's printed year / date decides; such cells carry `period_src` + `period_header`; report `words.header_period_set`. Without the words layer the step does not run (fallback): the tag stays — check that the layer was used. |
 | A balance N-1 taken from an «01/01/…» opening column | Three-column restated balance | Fixed 2026-11-04 (step 2d): proven by the other balance side; the extra column becomes `AMOUNT_N-2`. |
 | A figure shown without its minus / a «1» where the page has a dash | OCR lost the sign / read the dash | Repaired only when proven (step 5b, `sign_corrected` / `dash_corrected`, `value_raw`, `proof`); on the income statement only the dash is repaired (since 2026-11-05), never a sign; else an ITR parent may carry `arith_review`. |
 | A figure is visible on the PDF but absent from the output | The extraction lost it (~8% of table figures) | The words layer (default, §5.5) recovers it — check it was used (the CLI line «Слой OCR words: …», the Streamlit warning). In the fallback (no layer): not recoverable — `harness` metric `missW`. |

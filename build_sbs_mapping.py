@@ -281,6 +281,12 @@ EXTRA_ALIASES = {
     # paid — ALUBAR p10, Romagnole p11): only the 'caixa liquido ...' total is operatingCashFlow.
     "operatingCashFlowAmount": [
         "caixa liquido consumido pelas atividades operacionais",
+        # «Fluxo de caixa LÍQUIDO proveniente(s) das atividades operacionais» = the total after interest /
+        # taxes paid (ALUBAR p10, audit 6051 2026-11-12, A2). «líquido» is a canon token here, so the
+        # intermediate «Caixa proveniente(s) das atividades operacionais» (no «fluxo», no «líquido») never
+        # matches it.
+        "fluxo de caixa liquido proveniente das atividades operacionais",
+        "fluxo de caixa liquido provenientes das atividades operacionais",
     ],
     "capitalExpenditureAmount": [
         "aquisicao de ativos imobilizado e intangivel",
@@ -297,6 +303,12 @@ EXTRA_ALIASES = {
         "aquisicao de mudas de eucaliptos",
         "aquisicao de ativos biologicos",
         "aquisicao de ativo biologico",
+        # plural «Aquisições de …» (ALUBAR p10 «Aquisições de imobilizado» / «Aquisições de intangível»,
+        # audit 6051 2026-11-12, A4): «aquisicoes» vs «aquisicao» scores < SBS_TOKEN_FUZZY (88)
+        "aquisicoes de imobilizado",
+        "aquisicoes de intangivel",
+        "aquisicoes de imobilizado e intangivel",
+        "aquisicoes de ativo imobilizado",
     ],
     # depreciation: «… e Exaustão» (WEG 6.01.01.02), «… do imobilizado e intangível» (ZAMP 6.01.01.02),
     # bio-asset amortisation (São Salvador p25 — counted, user decision 2026-11-04)
@@ -307,6 +319,14 @@ EXTRA_ALIASES = {
         "amortizacao do ativo biologico",
         "amortizacao de ativos biologicos",
         "exaustao do ativo biologico",
+        # amortisation of intangibles printed as its own line (ALUBAR p10 «Amortização de intangível» next to
+        # «Depreciação», audit 6051 2026-11-12, A1) — counts in D&A. Right-of-use / PPA («mais valia») /
+        # borrowing-cost amortisation stay OUT (user decision 2026-11-05): those captions carry no «intangível»,
+        # and any extra word of theirs is a foreign token, so these aliases cannot catch them.
+        "amortizacao de intangivel",
+        "amortizacao do intangivel",
+        "amortizacao de intangiveis",
+        "amortizacao do ativo intangivel",
     ],
     # dividends incl. interest on own capital (JCP, the Brazilian dividend form) — WEG 6.03.04
     "dividendAmount": [
@@ -319,6 +339,9 @@ EXTRA_ALIASES = {
     "netCashInvestmentAmount": [
         "fluxo de caixa liquido proveniente das utilizado nas atividades de investimento",
         "fluxo de caixa liquido das atividades de investimento",
+        # the same caption WITHOUT «líquido» (ALUBAR p10 «FLUXO DE CAIXA PROVENIENTE DAS (UTILIZADO NAS)
+        # ATIVIDADES DE INVESTIMENTO», audit 6051 2026-11-12, A3)
+        "fluxo de caixa proveniente das utilizado nas atividades de investimento",
     ],
     # stock: the company's OWN inventory (Benoit p1 «ESTOQUES PRÓPRIO»; «DE TERCEIROS» = goods held
     # for third parties, booked against an equal liability)
@@ -566,7 +589,12 @@ EXTRA_SCOPE = {
 # in the DFC is the period's adjustment (Cibra p11: 887 / 1.767), never the balance provision (65.986 /
 # 65.099) — user decision 2026-11-05: cash-flow lines are not provisions, even when the document's
 # balance line went unlabelled.
-STRICT_SCOPE = {"provisions"}
+# depreciationAmount (audit 6051 2026-11-12): the period's D&A is a flow (DFC / DRE); a balance line with the
+# same caption — «(-) AMORTIZAÇÃO DE INTANGÍVEL» under the intangible assets (Alvorada p2, -975.100,23) — is the
+# ACCUMULATED amortisation, a contra-asset, never the period expense. Without the strict scope such a line was kept
+# as a cross-scope «depreciationAmount» with review (sbs_fields never used it: it values a field from its own
+# statements only).
+STRICT_SCOPE = {"provisions", "depreciationAmount"}
 
 # --------------------------------------------------------------------------- #
 # Structural address per field (consumed by the Stage-3 pipeline in

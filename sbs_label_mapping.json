@@ -1172,8 +1172,13 @@
         "depreciacao e amortizacao do imobilizado e intangivel",
         "amortizacao do ativo biologico",
         "amortizacao de ativos biologicos",
-        "exaustao do ativo biologico"
+        "exaustao do ativo biologico",
+        "amortizacao de intangivel",
+        "amortizacao do intangivel",
+        "amortizacao de intangiveis",
+        "amortizacao do ativo intangivel"
       ],
+      "strict_scope": true,
       "note": "depreciacao e amortizacao."
     },
     "operatingCashFlowAmount": {
@@ -1211,7 +1216,9 @@
         "caixa liquido atividades operacionais pagamento de encargos de emprestimos e financiamentos risco sacado pagamento de juros arrendamento mercantil ifrs 16",
         "fluxo de caixa liquido proveniente das utilizado nas atividades operacionais",
         "caixa liquido gerado nas atividades operacionais",
-        "caixa liquido consumido pelas atividades operacionais"
+        "caixa liquido consumido pelas atividades operacionais",
+        "fluxo de caixa liquido proveniente das atividades operacionais",
+        "fluxo de caixa liquido provenientes das atividades operacionais"
       ],
       "note": "caixa liquido das atividades operacionais."
     },
@@ -1268,7 +1275,11 @@
         "aquisicao de matrizes de producao",
         "aquisicao de mudas de eucaliptos",
         "aquisicao de ativos biologicos",
-        "aquisicao de ativo biologico"
+        "aquisicao de ativo biologico",
+        "aquisicoes de imobilizado",
+        "aquisicoes de intangivel",
+        "aquisicoes de imobilizado e intangivel",
+        "aquisicoes de ativo imobilizado"
       ],
       "note": "aquisicao de imobilizado / intangivel."
     },
@@ -1303,7 +1314,8 @@
         "caixa liquido atividades de investimento aplicacoes financeiras",
         "caixa liquido das atividades de investimentos",
         "fluxo de caixa liquido utilizado nas atividades de investimento",
-        "fluxo de caixa liquido proveniente das utilizado nas atividades de investimento"
+        "fluxo de caixa liquido proveniente das utilizado nas atividades de investimento",
+        "fluxo de caixa proveniente das utilizado nas atividades de investimento"
       ],
       "note": "OVERRIDE: Indian label = 'No direct match', but Field Name = net cash from investing = CFI (caixa liquido das atividades de investimento). Verify."
     }
@@ -1383,7 +1395,11 @@
     "adicoes ao intangivel": "capitalExpenditureAmount",
     "almoxarifado": "stockAmount",
     "amortizacao de ativos biologicos": "depreciationAmount",
+    "amortizacao de intangiveis": "depreciationAmount",
+    "amortizacao de intangivel": "depreciationAmount",
     "amortizacao do ativo biologico": "depreciationAmount",
+    "amortizacao do ativo intangivel": "depreciationAmount",
+    "amortizacao do intangivel": "depreciationAmount",
     "aplicacao de recursos em imobilizado": "capitalExpenditureAmount",
     "aplicacao de recursos no intangivel": "capitalExpenditureAmount",
     "aplicacoes de curto prazo": "cashAndSecuritiesAmount",
@@ -1409,6 +1425,10 @@
     "aquisicao de intangivel": "capitalExpenditureAmount",
     "aquisicao de matrizes de producao": "capitalExpenditureAmount",
     "aquisicao de mudas de eucaliptos": "capitalExpenditureAmount",
+    "aquisicoes de ativo imobilizado": "capitalExpenditureAmount",
+    "aquisicoes de imobilizado": "capitalExpenditureAmount",
+    "aquisicoes de imobilizado e intangivel": "capitalExpenditureAmount",
+    "aquisicoes de intangivel": "capitalExpenditureAmount",
     "arrendamento mercantil curto prazo": "shortTermLiabilitiesAmount",
     "arrendamento mercantil nao circulante": "longTermLiabilitiesAmount",
     "arrendamentos a pagar curto prazo": "shortTermLiabilitiesAmount",
@@ -1600,9 +1620,12 @@
     "fluxo de caixa das atividades operacionais": "operatingCashFlowAmount",
     "fluxo de caixa liquido das atividades de investimento": "netCashInvestmentAmount",
     "fluxo de caixa liquido das atividades operacionais": "operatingCashFlowAmount",
+    "fluxo de caixa liquido proveniente das atividades operacionais": "operatingCashFlowAmount",
     "fluxo de caixa liquido proveniente das utilizado nas atividades de investimento": "netCashInvestmentAmount",
     "fluxo de caixa liquido proveniente das utilizado nas atividades operacionais": "operatingCashFlowAmount",
+    "fluxo de caixa liquido provenientes das atividades operacionais": "operatingCashFlowAmount",
     "fluxo de caixa liquido utilizado nas atividades de investimento": "netCashInvestmentAmount",
+    "fluxo de caixa proveniente das utilizado nas atividades de investimento": "netCashInvestmentAmount",
     "fornecedores": "tradeCreditorsAmount",
     "fornecedores de servicos": "tradeCreditorsAmount",
     "fornecedores e outras contas a pagar": "tradeCreditorsAmount",
@@ -2042,7 +2065,7 @@
     "sbs_fields_with_aliases": 33,
     "sbs_fields_new_no_aliases": 10,
     "sbs_fields_needs_review": 6,
-    "alias_index_unique": 486,
+    "alias_index_unique": 497,
     "alias_conflicts": 14,
     "unmapped_old_anchors": 6
   }

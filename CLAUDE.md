@@ -15,7 +15,9 @@ structured, **page-classified**, **SBS-labelled** JSON. Three stages:
 - **Stage 1 — table reconstruction** (`structure_ocr.py`): rebuild rows/columns, attach line-item
   names to their AMOUNT_N / AMOUNT_N-1 figures, tag each column's `account_type`
   (Controladora / Consolidado) — where the table header is unambiguous, period and perspective come
-  from the header zone of the figure's column (step 2c', sensitive detail #31) — attach row codes,
+  from the header zone of the figure's column (step 2c', sensitive detail #31); outside the zones the
+  period comes from the year / date the column's header prints, read in the OCR words layer (step 2c'',
+  #33) — attach row codes,
   carry document metadata; then repair the OCR sign / dash errors the statement's own arithmetic
   proves (`sign_proof.py`, step 5b — sensitive detail #26).
 - **Stage 2 — page classification** (`classify_statements.py`): label each page
@@ -116,7 +118,7 @@ confidential data (git-ignored `*.json`).
 | File | Role | Run directly? |
 |---|---|---|
 | `structure_ocr.py` | **Entry point** — Stage 1 + Stage 2 + Stage 3; computes `document_type`; header zones (step 2c', #31) | Yes (CLI) |
-| `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
+| `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); step 2c'' `apply_header_periods`: outside the zones, the period of a column from its printed header (#33); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
 | `sign_proof.py` | Stage-1 step 5b — lost minus / dash read as «1» repaired ONLY where the CVM code tree or a printed subtotal proves it (`sign_corrected` / `dash_corrected`, `value_raw`, `proof`); the income statement gets the dash test only, never a sign flip (#26); stdlib only | No (library) |
 | `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`) | No (library) |
 | `selection.py` | **Shared** — which rows / figures the export shows (`passing_rows`, `pick_cells`, `consolidado_filter`, ITR `form_pages`, `is_per_share`) and why a row is flagged (`review_reason`, the «Review» column); stdlib only, used by Excel, Streamlit, harness, `sbs_fields` | No (library) |
@@ -271,7 +273,8 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     brought back the Raízen p26 errors (3 golden cells) — the tags of the incomplete rows are the wrong
     ones — and letting agent 6051's single-value subgroups vote cancelled 11 correct corrections. Its blind
     spot: an ONLY_AMOUNT pair that jumped an empty column can be the only «full row» and repaint a whole
-    correct column (Cibra p7, K1/K2). Where the table header is unambiguous, step 2c' overrides 2c (#31).
+    correct column (Cibra p7, K1/K2). Where the table header is unambiguous, step 2c' overrides 2c (#31);
+    outside the zones, step 2c'' reads the year / date the column's header prints (OCR words layer, #33).
 
 15. **Wrapped names are merged** (Step 4b `merge_wrapped_labels`, `label_parts`): DFP prints figures on
     the LAST line (type A: lowercase continuation; type B: connector + unnamed figures line), ITR on the
@@ -541,6 +544,9 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     even with 1–2 extracted figures (Cibra p7 Conso 2024 → 188/188 Consolidado cells with words).
     ⚠️ Zones never depend on words. ⚠️ Rejected in the simulation: S2 «every LST figure votes + 6051
     singles vote» — golden −3 (Raízen p26), 69 wrong vs 43 right changes, K2 back on 6051.
+    Outside the zones the period comes from the column header read in the words layer (step 2c'', #33); on a
+    zoned page that step changes nothing and only counts agreement (2.075 / 2.075 figures of the 18 audit
+    documents agree, 0 conflicts).
 
 32. **SBS semantic decisions of the user 2026-11-05** (Cibra audit, `_audit/AUDIT_REPORT_2026-11-05.md`
     §5) — do not «fix» them back:
@@ -570,6 +576,49 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
       a P&L field, «Interest expenses on borrowed funds», the Indian «finance costs»; the DFC «Juros pagos»
       is a cash figure and not always printed). A separately printed «Variação cambial» is not added.
     - **Held-for-sale assets are current** — implemented in `sbs_fields` (#20g).
+
+33. **Column period from the printed header — Stage-1 step 2c''** (`words_recovery.apply_header_periods`,
+    right after the zones; OCR words layer; 2026-11-12, audit of agent 6051, `_audit/6051_YEAR_TAGS_ROOT_CAUSE.md`).
+    Why:
+    - agent 6051 (ONLY_AMOUNT `AMOUNT_N-1` primary) tags EVERY figure on its own, without binding it to the
+      column header. In tables of FOUR figure columns it loses the N | N-1 | N | N-1 alternation in the two
+      INNER columns, for runs of consecutive lines: ALUBAR p10 17 Consolidado 2025 figures tagged N-1, Cibra
+      11 Controladora 2023 → N + 8 Consolidado 2024 → N-1 (37 of 38 errors in the inner columns). 0 errors on
+      the 602 figures of 2-column tables (Nissan, ITR_15, Serasa_25);
+    - only the zones (#31) corrected them — step 2c ignores the singletons by design (#14). Simulated without
+      zones, all 19 ALUBAR errors reached the Excel: 18 rows with the 2025 figure in the 2024 column, one
+      without any review flag.
+
+    The rule — every figure OUTSIDE a zone takes the period its column's header prints, whatever the tag:
+    - header items from the words layer over the panel's figure area: dates (`31/12/2024`, `C-30/09/2024`),
+      years (`2025`), ranges (`01/01/2025 à 30/06/2025`);
+    - period: = closing date / closing year / the DURATION range → N; the same day one year earlier, the
+      previous year-end (interim balance, Serasa B) or the range one year earlier → N-1; anything else
+      (quarter range, older year, `01/01/2023` opening balance, Serasa A) → OTHER, left unchanged;
+    - a HEAD = a line with ≥ 2 dated items and nothing else over the figure area — no figure (a data row), no
+      lowercase word of running text (Nissan p38: «… em 31 de dezembro de 2024 e 2023 é como segue» stood over
+      a matrix of provision types). Its N / N-1 items must alternate (a «2024 | 2023 | 2023» header resolves
+      nothing; restated balances stay with step 2d);
+    - one TABLE per head: the figures below it, down to the next boundary — another dated header line, even
+      with ONE item (Cibra p33 «Ano | 2024 (*)»), or a line of running text. Columns of stacked tables never
+      merge;
+    - every figure column of that table must stand under exactly one item (a «2024 | 2023» line over 2 of the
+      5 columns of a matrix resolves nothing; one item over two columns resolves nothing);
+    - zone figures are never changed: the step only counts `header_zone_agree` / `header_zone_conflict`.
+
+    Provenance: `period_corrected` + `period_src` (the provider tag) + `period_header` (the header text);
+    report `words.header_period_lines` / `_columns` / `_set`. Pluggable like the words layer: without words
+    (fallback) or without the module the step does not run — the words-free output is unchanged (selftest).
+
+    Effect (2026-11-12):
+    - on the 18 audit documents header and zones agree on 2.075 / 2.075 zoned figures;
+    - 0 exported Excel cells and 0 `sbs_fields` changed on the 22-PDF corpus and the 18 audit documents. The
+      corrections fall on note pages: Raízen p51 / p147, ALUBAR p32 / p45 / p46, 1Q26 p59 (+16 Consolidado
+      cells words could then recover), Entrepay p28, Dom p32, São Salvador p69 / p80 — each checked against
+      the words of its page, all right;
+    - corpus period / grid conflicts 62 → 52, missed words 255 → 208;
+    - ALUBAR with the zones switched off: Excel 211 / 211 right with this step alone;
+    - before coding, the rule resolved 47 / 47 columns of the 5 documents of the 6051 series right.
 
 ## Stage-2 layers (in `classify_statements.py`)
 
@@ -638,9 +687,11 @@ Step-by-step table: `docs/Pipeline_Overview.md` §3.5. ⚠️ Liability names fo
    tie-breaker, never a filter" rule. **Double-home whitelist** (`allowed_statements` len 2): `depreciationAmount`,
    `dividendAmount`, `posttaxProfitAmount`, `incomeTaxExpenseRefundAmount` — these legitimately live in two
    statements, never blocked. ⚠️ **Strict scope** (`STRICT_SCOPE` in `build_sbs_mapping.py` → `strict_scope`
-   in the mapping, since 2026-11-05: `provisions`): such a field is ALWAYS blocked outside its statements, no
-   `cross_scope` recovery — the cash flow repeats the balance caption as a flow, never the balance figure
-   (#32).
+   in the mapping, since 2026-11-05: `provisions`; since 2026-11-12 also `depreciationAmount`): such a field is
+   ALWAYS blocked outside its statements, no `cross_scope` recovery — the cash flow repeats the balance caption
+   as a flow, never the balance figure (#32); a balance «(-) Amortização de intangível» /
+   «DEPRECIAÇÃO/AMORTIZAÇÃO» is the ACCUMULATED contra-asset, never the period's D&A (Alvorada p2, Benoit p1 —
+   they were kept as cross-scope `depreciationAmount` with review; `sbs_fields` never used them).
 3. **`sbs_scope` flag.** `in_scope` = field's home statement == row's bucket; `cross_scope` = a recovered
    out-of-scope match (kept because it had no in-home copy).
 4b. **Struct-validate (Stage 4, точка 5) — FLAG-ONLY, never strips a label.** Income TIER order
@@ -906,23 +957,31 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   «6.01 = Σ 6.01.xx» / «6.01.02 = Σ 6.01.02.xx»). The value and `sign_corrected` are the same; in
   principle the order could also pick a different flip. Fix: iterate `sorted(codes)`; may change the
   proof texts of the goldens (Eztec) → show the diff first.
-- **Agent 6051 outside the header zones — not measured yet.** On TWO_COL / ITR / SERASA / UPPERCASE pages
-  the zones (#31) do not switch on, and step 2c gives no vote to the 6051 singles (`oa_single`), so a 6051
-  period mis-tag there (Cibra p11 had 7 before the zones) would stay uncorrected. Before production on
-  6051: re-extract the 22-PDF corpus + the 12 audit documents with the 6051 configuration and compare with
-  5485 (harness + `auditor_reference.txt`).
+- **Agent 6051 outside the header zones — measured 2026-11-12 (5 documents), covered by step 2c'' (#33).**
+  6051 errs only in tables of 4 figure columns (the inner columns); on the zone-less pages of the series
+  (TWO_COL, ITR, SERASA) its tags were all right (602 / 602). With the words layer (production) step 2c''
+  reads the period from the column header wherever the zones do not switch on.
+
+  Still open:
+  - **the words-free fallback:** step 2c'' does not run there, so a 6051 mis-tag on a zone-less 4-column page
+    stays. Proposed, not built: align a column's 6051 singles with the N | N-1 alternation, or flag a column
+    whose tags disagree with `needs_review`;
+  - **the corpus on 6051:** re-extract the 22-PDF corpus with the 6051 configuration and compare (harness).
 - **Extraction gap reported to reciTAL (2026-11-05):** on a side-by-side balance with 8 figure columns
   (Cibra p7) the Consolidado 2024 column of the right panel is lost by both agents (5485: 16 of 17, 6051:
   15 of 17); only the words layer recovers it (the zone columns in the words grid, #31).
 - Figures the extraction lost (Delfia p5/p9 Consolidado cells, p6 revenue N-1 — DEL6/DEL11) are only
   recoverable with the words layer. A non-figure token («C» for 0, Serasa S2) stays an empty cell.
-- **Header-zone coverage gaps (#31)** — the previous behaviour (step 2c + pair rule) stands there:
-  - MBP p14: a year frame centred over a wide column; Contr N read «2.024»;
+- **Header-zone coverage gaps (#31)** — with the words layer the period there comes from step 2c'' (#33)
+  wherever the table's own header prints a date / year per column; the perspective stays with the pair rule:
+  - MBP p14: a year frame centred over a wide column; Contr N read «2.024» (not a year token: step 2c''
+    resolves nothing there either);
   - Delfia p6: no date frames over Consolidado — only the Controladora pair is zoned;
-  - note pages with two tables or a table continued from the previous page (`type_header_inside_table`).
+  - note pages with two tables or a table continued from the previous page (`type_header_inside_table`) —
+    step 2c'' takes one table per header (#33) but never a table whose header is on the previous page.
 
-  On 1Q26 p49 / p56 / p66 (notes, not exported) step 2c keeps 25 period errors. A per-table zone
-  (nearest header above the row) would cover them — not built yet.
+  On 1Q26 p49 / p56 / p66 (notes, not exported) step 2c keeps 25 period errors — step 2c'' resolves none
+  of those tables (it corrected 1Q26 p59).
 - The period length is not inferred from a single date («31 DE DEZEMBRO DE 2023», Delfia) and the
   currency is never inferred when not printed.
 - Streamlit shows decimals and (since 2026-11-05) the «Review» column, but not the «(per share)» marker
@@ -947,7 +1006,10 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   stock «estoques próprio», depreciation «… e Exaustão» / «… do imobilizado e intangível» / bio-assets,
   CAPEX «Compras de imobilizado e intangível» / bio-assets, dividends + JCP, CFI «proveniente das
   (utilizado nas)», loans, financial assets «TOT INVESTIMENTOS» / «…a valor justo através do resultado»,
-  non-operating income) also the same day; add via `EXTRA_ALIASES` in `build_sbs_mapping.py` (+
+  non-operating income) also the same day; the 6051 audit of ALUBAR (2026-11-12, A1–A4) added CFO «Fluxo
+  de caixa líquido proveniente(s) das atividades operacionais», CFI «Fluxo de caixa proveniente das
+  (utilizado nas) …» without «líquido», CAPEX in the plural «Aquisições de imobilizado / de intangível» and
+  D&A «Amortização de intangível» (corpus effect: only ALUBAR's four fields); add via `EXTRA_ALIASES` in `build_sbs_mapping.py` (+
   `EXTRA_SCOPE` if source-less, + the twin group's shared list for a current/non-current caption), or
   `labels_OLD.yaml`, then rebuild).
   ⚠️ `totalLiabilitiesAmount` is INTENTIONALLY alias-less — it is resolved **arithmetically** (current +

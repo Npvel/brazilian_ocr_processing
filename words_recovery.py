@@ -22,13 +22,20 @@ layer has all of them, with boxes identical to the extracted value boxes. Three 
   3. LABEL — the figures are there, the name is not (RECONTEC p13: "Lucro líquido antes do
              imposto de renda e contribuição social" 63.964 / 65.095 came out unnamed).
 
-What it NEVER does: change an existing figure, period or name; add a figure outside the page's
+What it NEVER does: change an existing figure or name; add a figure outside the page's
 column grid (every recovered figure sits in a column the extraction itself populated — >= 3 figures,
 or a column of a Stage-1 header zone, printed in the table header, whatever its count — and takes
 that column's period); put a second figure into a column a row already fills; add a figure at
 the spot of an extracted one. The only structural edit: a figure-less name line absorbed into
 the line it continues (the printed name wrapped — same rule as Stage-1 step 4b), its text kept
 in `label_parts`.
+
+The one place where it sets a PERIOD — Stage-1 step 2c'' `apply_header_periods` (2026-11-12, audit of
+agent 6051): outside the header zones, a figure takes the period its column's printed header proves
+(«2025 | 2024», «30/06/2025 | 31/12/2024», «01/01/2025 à 30/06/2025», «B-31/12/2023 | C-30/09/2024»),
+whatever the provider tag; `period_src` keeps the tag, `period_header` the header text. It runs right
+after the zones, before the recovery, so the recovery grid inherits the right periods. Same pluggability:
+no words layer / no module -> the step does not run.
 """
 import re
 import statistics
@@ -494,3 +501,250 @@ def recover_metadata(metadata, words, report):
                                     "confidence": None, "normalized_months": n, "source": "ocr_words"}
             c["metadata_duration"] += 1
             return
+
+
+# --------------------------------------------------------------------------- step 2c'': header periods
+# The period of a figure is a property of its COLUMN, and every primary statement prints it in the table
+# header: «2025 | 2024», «Trimestre Atual 30/06/2025 | Exercício Anterior 31/12/2024» (ITR balance),
+# «01/01/2025 à 30/06/2025» (ITR DRE / DFC), «B-31/12/2023 | C-30/09/2024» (Serasa). Agent 6051
+# (AMOUNT_N-1 made a primary label of ONLY_AMOUNT: every figure its own subgroup) tags every figure on its
+# own, without binding it to the column header; in tables of FOUR figure columns it loses the
+# N | N-1 | N | N-1 alternation in the two inner columns, for runs of consecutive lines (audit 2026-11-12:
+# ALUBAR p10 17 Consolidado 2025 figures tagged N-1, Cibra 11 Controladora 2023 tagged N + 8 Consolidado
+# 2024 tagged N-1 — 37 of 38 errors in the inner columns; 0 errors on the 602 figures of 2-column tables).
+# Only the Stage-1 header zones (step 2c': DFP pages with Controladora / Consolidado headers + CLOSING_DATE
+# frames) corrected those tags — Step 2c ignores the singletons on purpose (S2 rejected 2026-11-05). This
+# step reads the header itself: every figure OUTSIDE a zone whose column header prints its year / date
+# takes the column's period (`period_src` = the provider tag, `period_header` = the header text). Measured
+# before the change on the 5 documents of the 6051 series: 47 / 47 columns resolved right, 0 wrong.
+# A header LINE counts only when its columns' periods include N and N-1 and alternate (no two adjacent
+# columns with the same period — a «2024 | 2023 | 01/01/2023» restated balance keeps the old behaviour and
+# step 2d); a header item over two columns, or two items over one column, resolves nothing.
+_HDR_DATE = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{4})(?!\d)")
+_HDR_YEAR = re.compile(r"^[\(\[]?((?:19|20)\d{2})[\)\]]?[*:.,;]?$")
+_HDR_RANGE_JOIN = {"à", "a", "até", "ate", "-", "–", "—"}
+_HDR_SENTENCE_WORD = re.compile(r"^[a-zà-ÿ][a-zà-ÿ]+[.,:;]?$")   # «de», «dezembro», «segue:» — not «à» / «a»
+
+
+def _is_sentence_word(word):
+    """A lowercase word of running text over the figure columns: the line is a sentence, not a header."""
+    w = (word or "").strip()
+    return bool(_HDR_SENTENCE_WORD.match(w)) and w.lower() not in _HDR_RANGE_JOIN
+HEADER_LINE_TOL = 0.006        # y tolerance of one printed header line
+HEADER_X_MARGIN = 0.012        # a header item stands over its column band (x-overlap with this margin)
+HEADER_RANGE_GAP = 0.08        # «01/01/2025 à 30/06/2025»: the two dates of one range, at most this apart
+
+
+def _shift_year(d, k):
+    y, m, dd = d
+    return (y + k, m, dd)
+
+
+def _header_period(item, closing, duration_range):
+    """'AMOUNT_N' / 'AMOUNT_N-1' / 'OTHER' of one header item ({kind, start, end | date | year})."""
+    if item["kind"] == "range":
+        if duration_range:
+            span = (item["start"], item["end"])
+            if span == duration_range:
+                return "AMOUNT_N"
+            if span == (_shift_year(duration_range[0], -1), _shift_year(duration_range[1], -1)):
+                return "AMOUNT_N-1"
+            return "OTHER"
+        item = {"kind": "date", "date": item["end"]}          # no period range in the metadata: by the end date
+    if item["kind"] == "date":
+        d = item["date"]
+        if d == closing:
+            return "AMOUNT_N"
+        if d == _shift_year(closing, -1) or d == (closing[0] - 1, 12, 31):
+            return "AMOUNT_N-1"      # the same day one year earlier, or the previous year-end (interim balance)
+        return "OTHER"
+    if item["year"] == closing[0]:
+        return "AMOUNT_N"
+    if item["year"] == closing[0] - 1:
+        return "AMOUNT_N-1"
+    return "OTHER"
+
+
+def _duration_range(metadata):
+    dates = _HDR_DATE.findall(((metadata or {}).get("DURATION") or {}).get("value") or "")
+    if len(dates) != 2:
+        return None
+    (d1, m1, y1), (d2, m2, y2) = dates
+    return ((int(y1), int(m1), int(d1)), (int(y2), int(m2), int(d2)))
+
+
+def _header_items(line_tokens):
+    """The dated items of one printed header line: single dates, years and ranges «d1 à d2»."""
+    toks = sorted(line_tokens, key=lambda t: t["coordinates"]["x_min"])
+    items, i = [], 0
+    while i < len(toks):
+        w = toks[i]["word"].strip()
+        b = toks[i]["coordinates"]
+        m = _HDR_DATE.search(w)
+        if m:
+            d1 = (int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            # a range: date, connector, date on the same line, close together
+            if i + 2 < len(toks) and toks[i + 1]["word"].strip().lower() in _HDR_RANGE_JOIN:
+                w2 = toks[i + 2]["word"].strip()
+                m2 = _HDR_DATE.search(w2)
+                b2 = toks[i + 2]["coordinates"]
+                if m2 and b2["x_min"] - b["x_max"] <= HEADER_RANGE_GAP:
+                    d2 = (int(m2.group(3)), int(m2.group(2)), int(m2.group(1)))
+                    items.append({"kind": "range", "start": d1, "end": d2, "box": _union(b, b2),
+                                  "text": " ".join((w, toks[i + 1]["word"].strip(), w2))})
+                    i += 3
+                    continue
+            items.append({"kind": "date", "date": d1, "box": b, "text": w})
+        else:
+            my = _HDR_YEAR.match(w)
+            if my:
+                items.append({"kind": "year", "year": int(my.group(1)), "box": b, "text": w})
+        i += 1
+    return items
+
+
+def _column_bands(figs):
+    """Right-aligned figure columns of one panel (>= COLUMN_MIN_CELLS figures, not note references)."""
+    figs = sorted(figs, key=lambda a: a["loc"]["x_max"])
+    bands = []
+    for a in figs:
+        if bands and a["loc"]["x_max"] - bands[-1][-1]["loc"]["x_max"] <= COLUMN_GAP:
+            bands[-1].append(a)
+        else:
+            bands.append([a])
+    return [b for b in bands if len(b) >= COLUMN_MIN_CELLS and not _note_like([a["value"] for a in b])]
+
+
+def _line_assignment(items, spans, closing, duration_range):
+    """{band index: (period, header text)} of one header line, or None when the line is not an unambiguous
+    column header: its dated items (left to right, OTHER ones aside) must include N and N-1 and alternate —
+    checked on the HEADER, not on the bands, so a column the extraction left almost empty (Cibra p7
+    Consolidado 2024) does not void the header — and every figure column must stand under exactly one item."""
+    periods = [_header_period(it, closing, duration_range) for it in items]
+    seq = [p for p in periods if p != "OTHER"]
+    if "AMOUNT_N" not in seq or "AMOUNT_N-1" not in seq or any(p == q for p, q in zip(seq, seq[1:])):
+        return None
+    over = defaultdict(list)       # band -> items over it
+    cover = defaultdict(list)      # item -> bands under it
+    for k, it in enumerate(items):
+        for j, (lo, hi) in enumerate(spans):
+            if it["box"]["x_min"] <= hi + HEADER_X_MARGIN and it["box"]["x_max"] >= lo - HEADER_X_MARGIN:
+                over[j].append(k)
+                cover[k].append(j)
+    assign = {}
+    for j, ks in over.items():
+        if len(ks) == 1 and len(cover[ks[0]]) == 1:
+            assign[j] = (periods[ks[0]], items[ks[0]]["text"])
+    if len(assign) != len(spans):
+        # the header must name EVERY figure column of its table: a «2024 | 2023» line over two columns of a
+        # matrix of provision types (Nissan p38: Tributárias | Cível | Trabalhista | Consumidores | Total) is
+        # not that table's header
+        return None
+    return assign
+
+
+def apply_header_periods(rows, words, metadata, report, S):
+    """Step 2c'' (right after the header zones): the period of every figure OUTSIDE a zone whose column
+    header prints its year / date, from the OCR words layer. Changes `period` only — never a figure, a
+    name or a perspective. Counters -> report["words"]: header_period_lines / _columns / _set,
+    header_zone_agree / header_zone_conflict (zone figures are never changed here)."""
+    c = report.setdefault("words", Counter())
+    closing = S.closing_date(metadata)
+    if not words or not closing:
+        return
+    duration_range = _duration_range(metadata)
+    panels = S.build_panels(rows, S.make_row_tol(rows))
+    by_page = defaultdict(list)
+    for r in rows:
+        if r.get("page_nb") is not None and r.get("amounts"):
+            by_page[r["page_nb"]].append(r)
+    for page, prow in sorted(by_page.items()):
+        if not 1 <= page <= len(words):
+            continue
+        figures = [a for r in prow for a in r["amounts"]]
+        name_boxes = []
+        for r in prow:
+            if r.get("label") and r.get("name_box") and r.get("name_x_min") is not None:
+                lo, hi = r["name_box"]
+                name_boxes.append({"x_min": r["name_x_min"], "x_max": r.get("name_x_max") or r["name_x_min"],
+                                   "y_min": lo, "y_max": hi})
+        tokens = [t for t in (words[page - 1] or []) if t.get("coordinates") and (t.get("word") or "").strip()]
+        # header candidates: printed dates / years that are neither an extracted figure nor part of a name
+        cand = [t for t in tokens
+                if (_HDR_DATE.search(t["word"]) or _HDR_YEAR.match(t["word"].strip()))
+                and not any(_same_spot(t["coordinates"], a["loc"]) for a in figures)
+                and not any(_same_spot(t["coordinates"], nb) for nb in name_boxes)]
+        if not cand:
+            continue
+        # the page's visual lines (ALL tokens, by y): header lines, table rows, running text
+        lines = []
+        for t in sorted(tokens, key=lambda t: _yc(t["coordinates"])):
+            y = _yc(t["coordinates"])
+            if lines and y - lines[-1]["y"] <= HEADER_LINE_TOL:
+                lines[-1]["tokens"].append(t)
+            else:
+                lines.append({"y": y, "tokens": [t]})
+        by_panel = defaultdict(list)
+        for a in figures:
+            by_panel[S.panel_of(page, _xc(a["loc"]), panels)].append(a)
+        for pa, figs in sorted(by_panel.items(), key=lambda kv: (kv[0] is None, kv[0])):
+            x_lo = min(a["loc"]["x_min"] for a in figs) - HEADER_X_MARGIN
+            x_hi = max(a["loc"]["x_max"] for a in figs) + HEADER_X_MARGIN
+            # per line, over this panel's figure area: dated items / figures / words of running text. A HEAD
+            # = >= 2 dated items and nothing else there (no figure: a data row; no lowercase word: a sentence
+            # — «A movimentação das provisões em 31 de dezembro de 2024 e 2023 é como segue», Nissan p38,
+            # stood over a matrix of provision types). A BOUNDARY ends the table of the head above it: another
+            # header-like line (even ONE dated item: «Ano | 2024 (*)», Cibra p33, the next table) or a line of
+            # running text over the figure area.
+            heads, bounds = [], []
+            for ln in lines:
+                inside = [u for u in ln["tokens"] if x_lo <= _xc(u["coordinates"]) <= x_hi
+                          and S.panel_of(page, _xc(u["coordinates"]), panels) == pa]
+                if not inside:
+                    continue
+                if any(is_figure(u["word"], "BR") or is_figure(u["word"], "US") or any(_same_spot(u["coordinates"], a["loc"]) for a in figs)
+                       for u in inside):
+                    continue                                   # a table row
+                items = [it for it in _header_items(inside)
+                         if not any(_same_spot(it["box"], nb) for nb in name_boxes)]
+                sentence = any(_is_sentence_word(u["word"]) for u in inside)
+                if len(items) >= 2 and not sentence:
+                    heads.append((ln["y"], items))
+                    bounds.append(ln["y"])
+                elif items or sentence:
+                    bounds.append(ln["y"])
+            if not heads:
+                continue
+            # one TABLE per head: the figures printed below it, down to the next boundary — columns of tables
+            # stacked on one page are never merged into one band (Nissan p38: a matrix and the 2024 | 2023
+            # columns of the table above share a right edge within COLUMN_GAP)
+            for y, items in heads:
+                y_next = min([b for b in bounds if b > y + HEADER_LINE_TOL] or [2.0])
+                seg = [a for a in figs if y < a["loc"]["y_min"] and a["loc"]["y_min"] < y_next]
+                bands = _column_bands(seg)
+                if not bands:
+                    continue
+                spans = [(min(a["loc"]["x_min"] for a in b), max(a["loc"]["x_max"] for a in b)) for b in bands]
+                assign = _line_assignment(items, spans, closing, duration_range)
+                if not assign:
+                    continue
+                c["header_period_lines"] += 1
+                c["header_period_columns"] += sum(1 for v in assign.values() if v[0] != "OTHER")
+                for j, b in enumerate(bands):
+                    if j not in assign or assign[j][0] == "OTHER":
+                        continue
+                    period, text = assign[j]
+                    for a in b:
+                        if a.get("zone") is not None:      # the header zone (step 2c') stands; agreement counted
+                            c["header_zone_agree" if a["zone"][1] == period else "header_zone_conflict"] += 1
+                            continue
+                        provider = a.get("period_src", a["period"])
+                        if a["period"] != period:
+                            c["header_period_set"] += 1
+                        a["period"] = period
+                        if period != provider:
+                            a["period_src"] = provider
+                            a["period_header"] = text
+                        else:
+                            a.pop("period_src", None)
+                            a.pop("period_header", None)

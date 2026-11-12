@@ -185,11 +185,13 @@ When a match lands **outside** the field's allowed statements:
 > cash-flow add-back), `dividendAmount`, `posttaxProfitAmount` (net income is also the cash-flow
 > opening line), `incomeTaxExpenseRefundAmount`.
 
-> **Strict scope (2026-11-05).** A field listed in `STRICT_SCOPE` (`build_sbs_mapping.py`, today only
-> `provisions`) is ALWAYS blocked outside its statements — no `cross_scope` recovery, even when the
-> balance line went unlabelled: the cash flow repeats the balance caption as a flow («Provisões para
-> riscos fiscais, cíveis e trabalhistas» 887 / 1.767 on Cibra p11 is the period's adjustment, the balance
-> provision is 65.986 / 65.099).
+> **Strict scope (2026-11-05).** A field listed in `STRICT_SCOPE` (`build_sbs_mapping.py`: `provisions`;
+> since 2026-11-12 also `depreciationAmount`) is ALWAYS blocked outside its statements — no `cross_scope`
+> recovery, even when the balance line went unlabelled: the cash flow repeats the balance caption as a flow
+> («Provisões para riscos fiscais, cíveis e trabalhistas» 887 / 1.767 on Cibra p11 is the period's
+> adjustment, the balance provision is 65.986 / 65.099). The other way round for D&A: a balance line
+> «(-) Amortização de intangível» (Alvorada p2) / «DEPRECIAÇÃO/AMORTIZAÇÃO» (Benoit p1) is the accumulated
+> contra-asset, never the period's expense — its allowed statements stay the DFC and the DRE.
 
 This **replaces** the earlier "scope is a tie-breaker, never a filter" design: scope is now a real
 filter, but a *traceable* one (block reason recorded, single-occurrence figures recovered) — consistent

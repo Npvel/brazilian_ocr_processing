@@ -1268,6 +1268,7 @@ def resolve_extra_period_column(rows, report):
                     if a["period"] != period:
                         a.setdefault("period_src", a["period"])
                         a["period"] = period
+                        a.pop("period_header", None)     # the balance proof, not a header text, decided it
                         report["only_amount"]["extra_column_period_set"] += 1
             report["only_amount"]["extra_column_resolved"] += 1
             break
@@ -1752,9 +1753,12 @@ def assign_account_types(row, headers, report, zones=None):
                 col["period_corrected"] = True
                 col["period_src"] = provider
         elif c.get("period_src"):
-            # the column grid overrode the provider's period tag (kept for traceability)
+            # the column grid (2c) or the column header (2c'', OCR words) overrode the provider's period tag
+            # (kept for traceability; `period_header` = the header text that proved the period)
             col["period_corrected"] = True
             col["period_src"] = c["period_src"]
+            if c.get("period_header"):
+                col["period_header"] = c["period_header"]
         if zone[i] is not None and c.get("src") != "ocr_words" and prior[i][0] != acc_type:
             # the header zone overrode the perspective of the pair rule (kept for traceability)
             col["account_type_corrected"] = True
@@ -1974,6 +1978,11 @@ def process(data, keep_debug=False, words=None):
     # step 2c': where the table header is unambiguous, the period and perspective of every figure come
     # from the zone (column) it stands in — CLOSING_DATE + ACCOUNT_TYPE frames; elsewhere Step 2c stands
     zones = apply_header_zones(rows, groups, metadata, report)
+    if words is not None and _WORDS_AVAILABLE:
+        # step 2c'': outside the zones, the period of every figure from the year / date its column header
+        # prints (OCR words layer) — agent 6051 tags each figure on its own and swaps the inner columns of
+        # 4-column tables (audit 2026-11-12); without the words layer the step does not run
+        words_recovery.apply_header_periods(rows, words, metadata, report, sys.modules[__name__])
     resolve_extra_period_column(rows, report)
     attach_codes(groups, rows, report)
     merge_wrapped_labels(rows, report)

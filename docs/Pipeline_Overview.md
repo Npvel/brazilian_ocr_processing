@@ -7,7 +7,7 @@ order the code runs it — and why each step exists.**
 |---|---|
 | **Project** | `br_ocr_json_processing` |
 | **Audience** | New analysts (what the output means, which rules apply) and developers (where each rule lives) |
-| **Status** | Reflects the code after the independent audit fixes of 2026-11-04 (12 PDFs, findings P1–P15), the header zones of 2026-11-05 (Stage-1 step 2c', audit of Cibra 12.2024 K1 / K2 / K4) and the Cibra follow-ups of 2026-11-05 (wrap type C, «DEZEMBRO E» period, income-statement dash test, `provisions`, held-for-sale assets, the «Review» column; findings K5 / K6 / M4 / m1–m4, user decisions O1–O7) |
+| **Status** | Reflects the code after the independent audit fixes of 2026-11-04 (12 PDFs, findings P1–P15), the header zones of 2026-11-05 (Stage-1 step 2c', audit of Cibra 12.2024 K1 / K2 / K4) and the Cibra follow-ups of 2026-11-05 (wrap type C, «DEZEMBRO E» period, income-statement dash test, `provisions`, held-for-sale assets, the «Review» column; findings K5 / K6 / M4 / m1–m4, user decisions O1–O7) and the audit of agent 6051 of 2026-11-12 (Stage-1 step 2c'' — the column period from the printed header, words layer; SBS aliases for CFO / CFI / CAPEX / intangible amortisation; `depreciationAmount` strict scope) |
 | **Detail docs** | Stage 1 [`OCR_Table_Reconstruction.md`](OCR_Table_Reconstruction.md) · Stage 2 [`Primary_Statement_Classification.md`](Primary_Statement_Classification.md) · Stage 3 [`SBS_Labelling.md`](SBS_Labelling.md) · Stage 4 [`Excel_Export.md`](Excel_Export.md) · optional [`Words_Recovery.md`](Words_Recovery.md) · UI [`Frontend_Streamlit.md`](Frontend_Streamlit.md) · operations [`../RUNBOOK.md`](../RUNBOOK.md) |
 
 ---
@@ -105,6 +105,7 @@ calls. Step numbers are the historical names used in the code comments and in th
 | 2b | `materialize_orphans` | Orphans → unnamed rows (`label: null`), routed by panel + the named row above, clustered per line; a wide same-period repeat is flagged `xband_mixed` | Unnamed subtotals are SBS targets — never dropped |
 | 2c | `correct_periods_by_column_grid` | The period of a figure follows its right-aligned **column** (purity ≥ 0.9 of the reliable tags of the full rows), not the provider tag | Provider tag wrong in rows with empty cells; single-value `ONLY_AMOUNT` always says `AMOUNT_N` |
 | **2c'** | `apply_header_zones` | **Header zones.** Where the table header is unambiguous — perspective headers (`ACCOUNT_TYPE`) on one line over consecutive column pairs, and in each pair exactly one column under a frame of the closing date (`CLOSING_DATE`), N left of N-1 — every figure takes the **period and perspective of its column's zone**, whatever the provider tag. Anywhere else Step 2c and the pair rule stand | Cibra 12.2024 (audit 2026-11-05, K1 / K2 / K4): a pair that jumped an empty column was the only «full row» → Step 2c repainted a correct column, and the pair rule put Contr. 2023 into Conso 2024. Zones only on DFP pages with Controladora / Consolidado over the columns |
+| **2c''** | `words_recovery.apply_header_periods` (words layer) | **Column period from the printed header.** Outside the zones, every figure takes the period its column's header prints — a date, a year or a period range read in the OCR words layer, compared with the closing date / DURATION (= → N; one year earlier or the previous year-end → N-1; quarter / older / 01/01 opening → left unchanged). A header line counts only when it holds ≥ 2 dated items and nothing else over the figure area (no figure, no running text), its N / N-1 items alternate, and every figure column of ITS table (down to the next header-like or text line) stands under exactly one item. Zone figures are never changed (agreement only counted). `period_src` keeps the tag, `period_header` the header text. No words layer → the step does not run | Agent 6051 tags each figure on its own and swaps the inner columns of 4-column tables (audit 2026-11-12: ALUBAR p10 17 Consolidado 2025 figures tagged N-1; Cibra 19); without zones nothing corrected them. Header and zones agree on 2.075 / 2.075 zoned figures of the 18 audit documents |
 | 2d | `resolve_extra_period_column` | A balance side printed in **three** columns (N \| N-1 restated \| opening 01/01/N-1): the adjacent balance side printed in two columns proves which column is N (same grand total) and which is N-1 (same N-1 grand total); the remaining column becomes `AMOUNT_N-2` (kept in JSON, never exported) | Dom Atacarejo p6 (audit P3): N-1 was taken from the 01/01/2023 column |
 | 4 | `attach_codes` | Binds `CODE_VALUE` (CVM codes `1`, `1.01`, `1.01.01` …) to the row on the same line | ITR / DFP forms |
 | 4b | `merge_wrapped_labels` | Joins a name printed over 2+ lines into one label (`label_parts` keeps the pieces, `label_wrapped` = A / B / C / D): A — lowercase or ALL-CAPS «E …» continuation; B — connector + unnamed figures line; **C — an ALL-CAPS name-only line ending with a connector + the ALL-CAPS figures line opening with DA / DO / DE / DOS / DAS / E or indented**; D — ITR, figures on the first line | A fragment matched the wrong SBS field (Cibra p8: «DA CONTRIBUIÇÃO SOCIAL» took income tax with the pre-tax figures — type C) |
@@ -215,6 +216,7 @@ show the same (light red row, «Review» column, REVIEW badge, «Needs review» 
 | Production may have **no** words layer: no stage may depend on it | user 2026-11-04 | `words_recovery.py` optional |
 | Column (x position) wins over the provider's period tag | user 2026-11-04 | step 2c |
 | An unambiguous table header wins over the tag and over the pair rule: period + perspective from the column's zone; the S2 alternative (every LST figure votes + the 6051 singles vote) is rejected | user 2026-11-05, simulation `_audit/ZONES_SIMULATION_2026-11-05.md` | step 2c', Step 5 |
+| Outside the zones, the year / date the column's header prints (OCR words layer) wins over the per-figure tag of the extraction (agent 6051 swaps the inner columns of 4-column tables) | user 2026-11-12 (audit of agent 6051, `_audit/6051_YEAR_TAGS_ROOT_CAUSE.md`) | step 2c'' |
 | **Liability fields (pinned):** `shortTermLiabilitiesAmount` / `longTermLiabilitiesAmount` = short- / long-term **credits and loans** (empréstimos e financiamentos, debêntures, títulos emitidos, mútuos/empréstimos de sócios — the last two confirmed by the user 2026-11-12, audit P11a); `financialLiabilitiesShortTerm` / `financialLiabilitiesLongTerm` = **total** current / non-current liabilities. Opposite of the xlsx Description text — do not revert | user 2026-11-04 | `build_sbs_mapping.py` JOIN, `code_map`, twin group `debt`, Stage-3 section totals, `sbs_fields` identities |
 | `totalLiabilitiesAmount` = current + non-current liabilities, equity excluded, never the balance grand total | design | Stage 3 PASS 2.6 |
 | Bio-asset amortisation is depreciation; bio-asset purchases are CAPEX | user 2026-11-04 | aliases in `build_sbs_mapping.py` |
@@ -280,7 +282,8 @@ show the same (light red row, «Review» column, REVIEW badge, «Needs review» 
 | `period` | `AMOUNT_N`, `AMOUNT_N-1`, or `AMOUNT_N-2` (an extra older column, never exported) |
 | `value` | the figure as a Brazilian-notation string (after the US / D-C / sign / dash rewrites) |
 | `value_raw` | the token exactly as recognized, whenever `value` was rewritten |
-| `period_corrected`, `period_src` | the column grid (2c), the header zone (2c') or the three-column proof (2d) changed the provider's period |
+| `period_corrected`, `period_src` | the column grid (2c), the header zone (2c'), the column header (2c'') or the three-column proof (2d) changed the provider's period |
+| `period_header` | the column-header text («2025», «31/12/2024», «01/01/2025 à 30/06/2025») that proved the period, when step 2c'' changed it |
 | `account_type_corrected`, `account_type_src` | the header zone (2c') gave another perspective than the pair rule (`account_type_src`) |
 | `sign_corrected` / `dash_corrected`, `proof` | step 5b repair and the equation that proves it (`dash_corrected` also on the income statement since 2026-11-05) |
 | `source: ocr_words` | recovered from the words layer |
@@ -309,7 +312,8 @@ sheet), `note`, `needs_review`, `review_reason`, `held_for_sale`
 `only_amount` (incl. `lst_detached`, `period_corrected`, `zone_panels`, `zone_period_set`,
 `extra_column_resolved`, `xband_mixed_rows`), `account_type` (incl. `zone`, `zone_type_changed`),
 `code_value`, `classification`, `sbs` (per-stage counts, `fields_valued`,
-`identity_ok`, `identity_failed`), `words` (optional step).
+`identity_ok`, `identity_failed`), `words` (optional step; incl. the step 2c'' counters
+`header_period_lines` / `header_period_columns` / `header_period_set`, `header_zone_agree` / `header_zone_conflict`).
 
 ---
 
@@ -351,15 +355,21 @@ figures), `process(data)` without words = the words-free output, 0 failed identi
 * **Figures the extraction lost.** Recovered by the words layer (on by default; a zone column joins the
   words grid even when the extraction left it almost empty — Cibra p7 Conso 2024); not recoverable in
   the fallback without it (Delfia p5/p9 Consolidado cells, p6 revenue N-1).
-* **Header zones are not built** (previous behaviour stands) on:
-  - pages with two tables or a table continued from the previous page;
-  - a page whose date frame is centred over a wide column (MBP p14);
+* **Header zones are not built** on the pages below; with the words layer the PERIOD there comes from step
+  2c'' (the column's printed year / date) wherever the table's own header prints one per column, the
+  perspective from the pair rule:
+  - pages with two tables or a table continued from the previous page (2c'' takes one table per header,
+    never a header printed on the previous page);
+  - a page whose date frame is centred over a wide column (MBP p14 — read «2.024», not a year for 2c'' either);
   - documents without a per-column perspective header: TWO_COL, ITR, SERASA, UPPERCASE.
 
-  1Q26 note pages p49 / p56 / p66 keep 25 Step-2c period errors (not exported).
-* **Agent 6051 outside the zones — not measured yet.** Where no zone is built, Step 2c gives no vote
-  to the 6051 singles (`oa_single`), so a 6051 period mis-tag there stays uncorrected. To be checked on
-  the corpus re-extracted with the 6051 configuration before production.
+  1Q26 note pages p49 / p56 / p66 keep 25 Step-2c period errors (not exported; 2c'' resolves none of those
+  tables).
+* **Agent 6051 outside the zones — covered by step 2c'' when the words layer is there** (2026-11-12):
+  6051 errs only in 4-column tables (the inner columns; 0 errors on 602 figures of 2-column tables).
+  In the words-free fallback step 2c'' does not run, so a 6051 mis-tag on a zone-less 4-column page
+  stays — proposed (not built): align a column's 6051 singles with the N | N-1 alternation, or flag
+  the column for review. The corpus re-extracted with 6051 is still to be compared.
 * **Consolidado 2024 column of a side-by-side balance** (8 figure columns, Cibra p7) lost by both
   reciTAL agents; recovered only with the words layer (reported to reciTAL 2026-11-05).
 * **An OCR token that is not a figure** («C» for 0, Serasa) stays an empty cell.
