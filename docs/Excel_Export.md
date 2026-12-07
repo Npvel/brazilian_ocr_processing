@@ -225,7 +225,10 @@ disturbing that well-defined 4-column logic.
   that verify it, **per period** when they differ. Below: the accounting checks per period (✓ / ✗). Rows
   needing review are shaded red; the reason (e.g. «AMOUNT_N-1: … does not hold» — any field of a failing
   identity is flagged) is appended to the rows text. An EBIT printed only after the financial result
-  appears as an empty, red row (user rule 2026-11-04).
+  appears as an empty, red row (user rule 2026-11-04). Two *how* texts since 2026-12-07 (user decisions):
+  «one line minus its right-of-use sub-line (right of use not included)» (`single_minus_right_of_use`: a CVM
+  fixed / intangible asset line minus its «Direito de uso» sub-line, listed in the note) and «the cash flow's
+  pre-tax line (the DRE prints none) — proven by post-tax = pre-tax ± tax» (`cash_flow+identity`, Nissan).
 - **Figures recovered from the OCR words layer** (optional step, [`Words_Recovery.md`](Words_Recovery.md);
   `source` / `label_source: "ocr_words"`) are written like any figure but styled *italic dark gold on
   light yellow*, with a legend line under the sheet. The cell actually written is known from

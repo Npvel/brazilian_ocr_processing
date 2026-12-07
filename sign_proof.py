@@ -125,10 +125,12 @@ def _form_instances(rows):
 
 
 def _equations(codes):
-    """[(target, (terms...), label)] for one form instance's code set."""
+    """[(target, (terms...), label)] for one form instance's code set — in a FIXED order (codes sorted): the
+    repair walks the equations in this order, so when two equations prove the same flip the one recorded in
+    `proof` no longer follows the per-process string hash of a set (found 2026-11-12, WEG 6.01.02)."""
     eqs = []
     children = defaultdict(list)
-    for c in codes:
+    for c in sorted(codes):
         if "." in c:
             children[c.rsplit(".", 1)[0]].append(c)
     for p, kids in children.items():

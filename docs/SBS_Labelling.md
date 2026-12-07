@@ -29,7 +29,7 @@
 6. [Current vs Non-Current Twins (Ambiguity Groups)](#6-current-vs-non-current-twins-ambiguity-groups) *(developers)*
    - 6b [Empty-Label Subtotals](#6b-empty-label-subtotals-label_null) · 6c [Structural Validation](#6c-structural-validation-stage-4--flag-never-strip) · 6d [Deduplication](#6d-deduplication-stage-5) · 6e [Total Liabilities](#6e-total-liabilities--arithmetic-not-text-stage-6)
    - 6f [Serasa analysis rows](#6f-rows-outside-the-statement-zone-serasa-analysis) · 6g [Corpus-audit aliases](#6g-corpus-audit-aliases-2026-11-04) · 6h [One Value per Field (`sbs_fields`)](#6h-one-value-per-field--the-sbs-contract-sbs_fieldspy)
-   - 6i [Positional rules: tax lines, EBIT, CAPEX](#6i-positional-rules-of-the-income-and-cash-flow-statements-2026-11-04) · 6j [Balance sections](#6j-balance-sections-_compute_sections) · 6k [Provisions and the decisions of 2026-11-05](#6k-provisions-and-the-other-sbs-decisions-of-2026-11-05-cibra-audit)
+   - 6i [Positional rules: tax lines, EBIT, CAPEX](#6i-positional-rules-of-the-income-and-cash-flow-statements-2026-11-04) · 6j [Balance sections](#6j-balance-sections-_compute_sections) · 6k [Provisions and the decisions of 2026-11-05](#6k-provisions-and-the-other-sbs-decisions-of-2026-11-05-cibra-audit) · 6l [Fixes and decisions of 2026-12-07](#6l-fixes-and-user-decisions-of-2026-12-07-open-findings-of-the-6051-audit-series)
 7. [Row Fields Produced](#7-row-fields-produced)
 8. [Rebuilding the Mapping](#8-rebuilding-the-mapping) *(developers)*
 9. [Results on the Reference Samples](#9-results-on-the-reference-samples)
@@ -586,7 +586,8 @@ subtotals 178.256 + 285.932 = 464.188 = total assets 1.251.944 − current 787.7
 «Total do patrimônio líquido» the identity keeps the total with non-controlling interests · Serasa
 operating profit = «RESULT ATIVIDADE» (before «RESULT FINANCEIRO»), not «RESULT OPERACIONAL».
 
-**Result:** 168 identity checks pass and 0 fail on the 22 reciTAL PDFs (172 / 0 with the words layer);
+**Result:** 175 identity checks pass and 0 fail on the 22 reciTAL PDFs (179 / 0 with the words layer — 2026-12-07;
+168 / 172 before the cross-period cash check and the Nissan pre-tax line);
 the remaining unvalued key fields are figures the extraction lost (Guabi liabilities, Serasa 92644954 net
 income — both back with the words layer) or lines the report does not print (Nissan has no pre-tax / tax
 line). Harness metrics `idOK` / `idBad` / `sbsRv`.
@@ -672,6 +673,48 @@ field, «Interest expenses on borrowed funds», the Indian «finance costs»; th
 figure and not always printed). A separately printed «Variação cambial» is not added.
 
 **Held-for-sale assets are current** — `sbs_fields` (§6h, «Held for sale»).
+
+## 6l. Fixes and user decisions of 2026-12-07 (open findings of the 6051 audit series)
+
+Each change was measured alone on the 22 corpus PDFs and the 20 audit documents, both modes (CLAUDE.md #35).
+
+**Labelling (`sbs_labeler.py`).**
+- *Empty-label subtotals without N* (G2, `_lost_n`): a row with no AMOUNT_N figure (lost by the extraction, or a
+  dash) runs the §6b arithmetic on AMOUNT_N-1, with a subtotal tree built on the N-1 figures; the reason says
+  «(on AMOUNT_N-1: the row has no AMOUNT_N figure)». GUABI (agent 6051, words-free): the four liability subtotals
+  of the right panel came without their 2025 column → ST / LT / equity / total liabilities N-1 filled.
+- *Structural validation* (F4, §6c): runs LAST in Pass 2 (after the Serasa second-net-income withdrawal and
+  dedup, duplicates skipped) and a SERASA report uses the template's tiers (`income_tier_serasa`, built from
+  `INCOME_TIER_SERASA`: «OUT REC OPER» = the EBIT tier, «GIR DA ATIVIDADE (EBITDA)» printed last). 53 false «income
+  tier order anomaly» notes on the 10 Serasa reports, plus DIVIDENDOS ↔ RESULTADO LIQUIDO and Alvorada's turnover
+  (next to the duplicate net income printed at the top of its DRE) — gone.
+- *EBIT before the financial result* (§6i): the «financial result printed» flag crosses pages and is reset by
+  the next statement's top lines (turnover / COGS / gross profit). Serasa 3029806 «RESULT OPERACIONAL» (p4, after
+  «RESULT FINANCEIRO» p3) and Alvorada «(=) RESULTADO OPERACIONAL» (p5 — it includes the net financial result of
+  p4) lost the EBIT label; Alvorada's `operatingProfitAmount` is EMPTY with review (no line before the
+  financial result).
+- *Working capital* (`_stage_working_capital_changes`, before the scope gate): CVM 6.01.02.* lines take no field
+  (`working_capital_change`) when the 6.01.02 «Variações nos Ativos e Passivos» line is printed;
+  `totalRemunWagesAmount` is strict-scope (§5) — the cash-flow / balance «Salários e encargos sociais» is not the
+  personnel expense (Unipar 6.01.02.06 / .08, ZAMP 6.01.02.07, MBP).
+
+**Mapping (`build_sbs_mapping.py`).**
+- `DROP_ALIASES` — aliases of the sources removed by a user decision (the build stops if an entry matches no
+  alias): the 8 qualified lease captions of SHORT/LONG_TERM_DEBT (leases are not loans, 2026-11-12). No such
+  caption in the corpus / audits: 0 changes; all 209 lease liability rows carry no field.
+- Securities twin + `financialAssetsAmount`: «Aplicações financeiras avaliadas ao custo amortizado» and «… a
+  valor justo através de outros resultados abrangentes» (user decision 2026-12-07, I1) — the three IFRS 9
+  categories; current → cash and securities (under 1.01.02, not counted twice), non-current → financial
+  assets (Unipar 171.448, Copasa 84.832 / 75.185).
+
+**Values (`sbs_fields.py`, user decisions 2026-12-07).**
+- Right of use is not a fixed / intangible asset (Q1): a CVM-coded candidate minus its «direito(s) de uso»
+  sub-lines (`single_minus_right_of_use`, the subtracted lines in the note): WEG −830.084, Unipar −10.339,
+  COBASI −722.601 (fixed assets), ZAMP −741.406 (intangibles). DFPs print the right of use as a separate line
+  without a field: unchanged.
+- Pre-tax profit from the cash flow (Nissan): when the DRE prints no pre-tax line, the cash flow's ONE pre-tax
+  line is offered and kept only where post-tax = pre-tax ± tax holds with the DRE's figures (`cash_flow+identity`);
+  with no tax line in the DRE the tax becomes 0 by `zero_by_identity` (as MBP).
 
 ## 7. Row Fields Produced
 

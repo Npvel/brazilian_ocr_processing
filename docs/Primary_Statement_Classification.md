@@ -368,6 +368,14 @@ and the page-kind split defeats the Stage-3 duplicate merge across the two pages
 the net income printed on both pages appeared twice). A page that is an exact **duplicate** of the
 primary page inside the PDF (RECONTEC p10 = p9) carries the closing anchor and stays a demoted repeat.
 
+Since 2026-12-07 (audit G4, `_closes_page`) the closing anchor «closes» the primary page only when it is
+printed BELOW the topmost of the family's other required anchors on that page (the y of every anchor match
+is kept in `pages[pg]["anchor_y"]`). The same day the net-income anchor gained the «Resultado (líquido) do
+exercício / do período» forms (GUABI p2 «Resultado do exercício» was NOTE; the DRE reached the Excel only by
+the short-statement rule) — and Alvorada p4 then matched it on a «RESULTADO DO EXERCICIO» repeated at the very
+top of the page, above the revenue: without the position test p4 «closed», p5 fell to NOTE and the net income
+showed twice in the Excel. With it p5 stays the continuation (p4 now complete: confidence 0.8; p5 0.6).
+
 > **Why a safety-net, not a detector.** Inferring a statement purely from position ("the next page
 > with N/N-1 columns") would mislabel the many notes that follow the primary block. Requiring
 > partial anchor evidence keeps recovery tied to real content. Verified: when cash-flow anchors are

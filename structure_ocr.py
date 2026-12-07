@@ -725,15 +725,27 @@ def build_statement_xbands(rows):
 # Безымянная строка обычно — подитог, закрывающий блок НАД ней: её отчёт берём у ближайшей
 # именованной строки выше (в своей панели), если она не дальше стольких строк и не дальше строки ниже.
 ORPHAN_ABOVE_MAX_PITCHES = 4
+# Serasa (F1, audit 2026-11-12): an orphan at the TOP of a page — no named row above it, the first named row
+# further below than this many line pitches (another block) — continues the DRE the previous page left OPEN
+# (Serasa_25 p3: the tail DIVIDENDOS / RESULTADO LIQUIDO / GIR DA ATIVIDADE (EBITDA) without names at y 0.05-0.07,
+# the next named row 0.76 of the page lower — the «Necessidade de capital de giro» analysis the provider tags
+# BALANCE_LIABILITIES — so the tail went to the balance sheet and EBITDA / dividends were lost). Serasa only, and
+# only when the previous page's last named row is not a closing line of the DRE: measured as a general rule
+# (2026-12-07) it re-tagged ~200 note / analysis rows of 12 documents without any export effect, and was wrong
+# where the DRE had closed (serasa2 p5: the «Evolução do imobilizado» analysis after the EBITDA line of p4).
+ORPHAN_CONTINUATION_GAP_PITCHES = 10
+SERASA_DRE_CLOSING = ("gir da atividade ebitda", "resultado liquido")
 
 
-def _statement_for_orphan(page, loc, panels, page_rows, pitch):
+def _statement_for_orphan(page, loc, panels, page_rows, pitch, prev_rows=None, serasa=False):
     """
     Statement of an unnamed figure. Candidates = named rows of ITS panel (side-by-side page) or of
     the page. The row ABOVE wins (an unnamed line is usually the subtotal closing the block above)
     unless it is far away and a row below is nearer; otherwise the row below. The neighbours' tags
     are the evidence: the provider's statement tag classifies content, so x-bands per statement are
     not reliable (they overlap on stacked pages: serasa2 p5 routed IS figures to BL by max overlap).
+    Serasa (`serasa`): no named row above and the row below far away (> ORPHAN_CONTINUATION_GAP_PITCHES)
+    -> the statement of the previous page's last named row, unless that row closes the DRE.
     """
     named = [r for r in page_rows if r.get("label")]
     pa = panel_of(page, xc(loc), panels)
@@ -745,6 +757,13 @@ def _statement_for_orphan(page, loc, panels, page_rows, pitch):
     below = [r for r in pool if row_ref_y(r) > oy]
     a = max(above, key=row_ref_y) if above else None
     b = min(below, key=row_ref_y) if below else None
+    if (serasa and a is None and b is not None and row_ref_y(b) - oy > ORPHAN_CONTINUATION_GAP_PITCHES * pitch
+            and page not in panels and (page - 1) not in panels):
+        prev_named = [r for r in (prev_rows or []) if r.get("label") and r.get("y") is not None]
+        if prev_named:
+            last = max(prev_named, key=row_ref_y)
+            if normalize(last["label"]) not in SERASA_DRE_CLOSING:
+                return last["statement"]
     if a is not None:
         da = oy - row_ref_y(a)
         if b is None or da <= ORPHAN_ABOVE_MAX_PITCHES * pitch or da <= row_ref_y(b) - oy:
@@ -752,7 +771,7 @@ def _statement_for_orphan(page, loc, panels, page_rows, pitch):
     return (b or a)["statement"]
 
 
-def materialize_orphans(orphans, rows, report):
+def materialize_orphans(orphans, rows, report, serasa=False):
     """
     Безымянные суммы (orphan) на LST-страницах -> синтетические строки label:null.
 
@@ -777,7 +796,7 @@ def materialize_orphans(orphans, rows, report):
         by_stmt = defaultdict(list)
         for a in items:
             stmt = _statement_for_orphan(page, a["loc"], panels, rows_by_page.get(page, []),
-                                         pitch.get(page, doc_pitch))
+                                         pitch.get(page, doc_pitch), rows_by_page.get(page - 1, []), serasa)
             by_stmt[(stmt, panel_of(page, xc(a["loc"]), panels))].append(a)
 
         # 2) Cluster by y WITHIN each statement — one cluster == one visual line.
@@ -1554,6 +1573,41 @@ def tag_other_statements(rows, report):
 SERASA_DRE_END = ("gir da atividade ebitda",)
 SERASA_DRE_END_FALLBACK = ("resultado liquido",)
 SERASA_TAIL_MAX_PITCHES = 2.0
+# The template prints three lines after «RESULT EXERCICIO»: DIVIDENDOS, RESULTADO LIQUIDO, GIR DA ATIVIDADE (EBITDA)
+SERASA_TAIL_ROWS = 3
+
+
+def _serasa_dre_block_end(order, first_inc, pitch, doc_pitch):
+    """End of the DRE when NO closing line is found — the names of the last lines were lost (audit 2026-11-12,
+    F3, Serasa_25 words-free: the tail DIVIDENDOS / RESULTADO LIQUIDO / GIR DA ATIVIDADE (EBITDA), printed at the
+    top of the next page, came without names, so the zone stayed open and 6 rows of the «Necessidade de capital
+    de giro» analysis reached the balance sheet unflagged). The DRE ends with the last NAMED row of the first
+    contiguous run of income rows (unnamed rows may stand inside it) — the run stops at the first named row of
+    another statement: the analysis, which the provider tags BALANCE_* (some of its later rows carry INCOME_*
+    tags: serasa2 «DIVIDA TOTAL …», so «the last income row of the document» would not do) — plus the unnamed
+    rows printed right after it: at most SERASA_TAIL_ROWS, one block of adjacent lines, on its page or at the
+    top of the next one. -> index of the last row of the zone, or None."""
+    anchor = None
+    for i in range(first_inc, len(order)):
+        r = order[i]
+        if r.get("label"):
+            if r["statement"] != "INCOME_STATEMENT_LST":
+                break
+            anchor = i
+    if anchor is None:
+        return None
+    end = anchor
+    for i in range(anchor + 1, min(len(order), anchor + 1 + SERASA_TAIL_ROWS)):
+        r, prev = order[i], order[i - 1]
+        if r.get("label"):
+            break
+        if r["page_nb"] == prev["page_nb"]:
+            if not 0 <= r["y"] - prev["y"] <= SERASA_TAIL_MAX_PITCHES * pitch.get(prev["page_nb"], doc_pitch):
+                break
+        elif r["page_nb"] != prev["page_nb"] + 1:
+            break
+        end = i
+    return end
 
 
 def tag_serasa_analysis(rows, report):
@@ -1566,16 +1620,23 @@ def tag_serasa_analysis(rows, report):
         return
     first_inc = next((i for i in range(start, len(order))
                       if order[i]["statement"] == "INCOME_STATEMENT_LST"), None)
-    end = None
+    end, closing_line = None, False
     if first_inc is not None:
         for names in (SERASA_DRE_END, SERASA_DRE_END_FALLBACK):
             end = next((i for i in range(first_inc, len(order))
                         if normalize(order[i].get("label") or "") in names), None)
             if end is not None:
+                closing_line = True
                 break
+        if end is None:
+            # no closing line: the end of the DRE block (its last named row + the unnamed tail) — never an
+            # open end, which exported the whole analysis
+            end = _serasa_dre_block_end(order, first_inc, pitch, doc_pitch)
+            if end is not None:
+                report["rows"]["serasa_zone_end_by_block"] += 1
     if end is None:
-        end = len(order) - 1          # no closing line found -> cut nothing at the end
-    else:
+        end = len(order) - 1          # no income row at all -> cut nothing at the end
+    elif closing_line:
         # rows printed right after the closing line (same page, adjacent) still belong to the DRE
         while end + 1 < len(order):
             a, b = order[end], order[end + 1]
@@ -1973,7 +2034,9 @@ def process(data, keep_debug=False, words=None):
     classification = run_classification(data, report, lambda pg, x: panel_of(pg, x, panels0))
     loose = detach_offline_amounts(rows, report)
     orphans = augment_with_only_amount(groups, rows, lst_pages, lst_amount_keys, report, loose)
-    materialize_orphans(orphans, rows, report)
+    # the Serasa template is known from the provider tag (data only — identical with and without words)
+    serasa = provider_tag(metadata) in PROVIDER_TAGS_NORMALIZED
+    materialize_orphans(orphans, rows, report, serasa)
     correct_periods_by_column_grid(rows, report)
     # step 2c': where the table header is unambiguous, the period and perspective of every figure come
     # from the zone (column) it stands in — CLOSING_DATE + ACCOUNT_TYPE frames; elsewhere Step 2c stands
@@ -2002,10 +2065,10 @@ def process(data, keep_debug=False, words=None):
             # even when the extraction left it almost empty (Cibra p7 Consolidado 2024) — and so do the
             # columns step 2c'' found under their printed header with no extracted figure at all
             words_recovery.recover(rows, words, report, sys.modules[__name__], number_format, zones=zones,
-                                   header_cols=(header_cols or {}).get("cols"))
+                                   header_cols=(header_cols or {}).get("cols"), serasa=serasa)
         else:
             report["words"] = Counter({"skipped_no_module": 1})
-    if provider_tag(metadata) in PROVIDER_TAGS_NORMALIZED:
+    if serasa:
         tag_serasa_analysis(rows, report)
     headers = build_account_headers(groups, lst_pages)
     statements = build_output(rows, headers, report, keep_debug, classification, number_format, zones)

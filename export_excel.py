@@ -470,6 +470,8 @@ SBS_METHOD_TEXT = {
     "zero_by_identity": "0 — the identity leaves nothing for it",
     "held_for_sale+identity": "printed total + the held-for-sale line printed outside it (proven by the identity)",
     "figures_on_next_line": "figures on the line below the caption — REVIEW",
+    "single_minus_right_of_use": "one line minus its right-of-use sub-line (right of use not included)",
+    "cash_flow+identity": "the cash flow's pre-tax line (the DRE prints none) — proven by post-tax = pre-tax ± tax",
 }
 SBS_COLUMNS = ["SBS Field", "Statement", "AMOUNT_N-1", "AMOUNT_N", "How", "Rows (page · label · value N)",
                "Verified by"]

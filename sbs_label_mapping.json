@@ -140,7 +140,9 @@
         "aplicacoes financeiras nao circulante",
         "titulos e valores mobiliarios de longo prazo",
         "tot investimentos",
-        "aplicacoes financeiras avaliadas a valor justo atraves do resultado"
+        "aplicacoes financeiras avaliadas a valor justo atraves do resultado",
+        "aplicacoes financeiras avaliadas ao custo amortizado",
+        "aplicacoes financeiras avaliadas a valor justo atraves de outros resultados abrangentes"
       ],
       "note": "No old anchor for financial (non-current) assets; add aliases as needed."
     },
@@ -526,10 +528,6 @@
         "notas promissorias a pagar longo prazo",
         "cedulas de credito bancario a pagar longo prazo",
         "ccb a pagar longo prazo",
-        "arrendamentos a pagar nao circulante",
-        "obrigacoes por arrendamento nao circulante",
-        "passivo de arrendamento nao circulante",
-        "arrendamento mercantil nao circulante",
         "emprestimos financiamentos e debentures nao circulante",
         "linhas de credito de longo prazo"
       ],
@@ -595,10 +593,6 @@
         "notas promissorias a pagar",
         "cedulas de credito bancario a pagar",
         "ccb a pagar",
-        "arrendamentos a pagar curto prazo",
-        "obrigacoes por arrendamento curto prazo",
-        "passivo de arrendamento circulante",
-        "arrendamento mercantil curto prazo",
         "emprest e financiamentos",
         "emprest e financiamentos titulos emitidos",
         "emprestimos e financiamentos",
@@ -750,6 +744,7 @@
         "outras despesas receitas nao operacionais",
         "outras receitas nao operacionais"
       ],
+      "income_tier_serasa": 5,
       "note": "Old anchor is OTHER OPERATING income (out rec oper); non-trading income may also cover non-operating items. Narrow alias set — verify."
     },
     "rawMaterialsAndConsumablesAmount": {
@@ -846,6 +841,7 @@
         "gastos com pessoal",
         "salarios e encargos sociais"
       ],
+      "strict_scope": true,
       "note": "No old anchor for personnel expense (despesas com pessoal)."
     },
     "exploitProvisionAmount": {
@@ -924,6 +920,7 @@
         "gir da atividade ebitda",
         "ebitda"
       ],
+      "income_tier_serasa": 11,
       "note": "No old anchor for EBITDA."
     },
     "interestPaidAmount": {
@@ -1373,7 +1370,9 @@
       "shared_aliases_normalized": [
         "aplicacao financeira",
         "aplicacoes financeiras",
+        "aplicacoes financeiras avaliadas a valor justo atraves de outros resultados abrangentes",
         "aplicacoes financeiras avaliadas a valor justo atraves do resultado",
+        "aplicacoes financeiras avaliadas ao custo amortizado",
         "cdb rdb",
         "fundos de investimento",
         "investimentos",
@@ -1404,7 +1403,9 @@
     "aplicacao de recursos no intangivel": "capitalExpenditureAmount",
     "aplicacoes de curto prazo": "cashAndSecuritiesAmount",
     "aplicacoes de liquidez imediata": "cashAndSecuritiesAmount",
+    "aplicacoes financeiras avaliadas a valor justo atraves de outros resultados abrangentes": "financialAssetsAmount",
     "aplicacoes financeiras avaliadas a valor justo atraves do resultado": "financialAssetsAmount",
+    "aplicacoes financeiras avaliadas ao custo amortizado": "financialAssetsAmount",
     "aplicacoes financeiras curto prazo": "cashAndSecuritiesAmount",
     "aplicacoes financeiras de curto prazo": "cashAndSecuritiesAmount",
     "aplicacoes financeiras de longo prazo": "financialAssetsAmount",
@@ -1429,10 +1430,6 @@
     "aquisicoes de imobilizado": "capitalExpenditureAmount",
     "aquisicoes de imobilizado e intangivel": "capitalExpenditureAmount",
     "aquisicoes de intangivel": "capitalExpenditureAmount",
-    "arrendamento mercantil curto prazo": "shortTermLiabilitiesAmount",
-    "arrendamento mercantil nao circulante": "longTermLiabilitiesAmount",
-    "arrendamentos a pagar curto prazo": "shortTermLiabilitiesAmount",
-    "arrendamentos a pagar nao circulante": "longTermLiabilitiesAmount",
     "ativo": "totalAssetsAmount",
     "ativo circulante": "totalCurrentAssetsAmount",
     "ativo corrente": "totalCurrentAssetsAmount",
@@ -1718,8 +1715,6 @@
     "obrigacoes financeiras circulante": "shortTermLiabilitiesAmount",
     "obrigacoes financeiras de curto prazo": "shortTermLiabilitiesAmount",
     "obrigacoes financeiras e emprestimos": "shortTermLiabilitiesAmount",
-    "obrigacoes por arrendamento curto prazo": "shortTermLiabilitiesAmount",
-    "obrigacoes por arrendamento nao circulante": "longTermLiabilitiesAmount",
     "out rec oper": "nonTradingIncomeAmount",
     "outras despesas receitas nao operacionais": "nonTradingIncomeAmount",
     "outras receitas despesas nao operacionais": "nonTradingIncomeAmount",
@@ -1738,8 +1733,6 @@
     "passivo circ": "financialLiabilitiesShortTerm",
     "passivo circulante": "financialLiabilitiesShortTerm",
     "passivo corrente": "financialLiabilitiesShortTerm",
-    "passivo de arrendamento circulante": "shortTermLiabilitiesAmount",
-    "passivo de arrendamento nao circulante": "longTermLiabilitiesAmount",
     "passivo nao circulante": "financialLiabilitiesLongTerm",
     "passivo nao corrente": "financialLiabilitiesLongTerm",
     "patrimonio liquido": "shareholdersFundsAmount",
@@ -2065,7 +2058,7 @@
     "sbs_fields_with_aliases": 33,
     "sbs_fields_new_no_aliases": 10,
     "sbs_fields_needs_review": 6,
-    "alias_index_unique": 497,
+    "alias_index_unique": 491,
     "alias_conflicts": 14,
     "unmapped_old_anchors": 6
   }

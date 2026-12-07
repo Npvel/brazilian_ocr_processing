@@ -102,7 +102,14 @@ statements:
                   "Lucro (prejuízo) líquido do período",
                   "Lucro/Prejuízo líquido do período",
                   "Lucro do período",
-                  "Lucro (prejuízo) do período"]
+                  "Lucro (prejuízo) do período",
+                  # «Resultado …» forms (audit 2026-11-12, G4: GUABI «Resultado do exercício», p2 classified
+                  # NOTE — the DRE reached the Excel only by the short-statement rule; an audit doc of
+                  # 2026-11-04 prints «Resultado do período»). Same concept: the net result of the period.
+                  "Resultado do exercício",
+                  "Resultado líquido do exercício",
+                  "Resultado do período",
+                  "Resultado líquido do período"]
     optional_anchors:
       - id: lucro_bruto
         canon: "Lucro bruto"

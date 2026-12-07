@@ -86,6 +86,15 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
 6. **COLUMN borrowing.** A statement continued on the next page with one column lost there entirely: the
    column is taken from the adjacent page when both print the same statement and EVERY column of the page
    is a column of the neighbour at the same x with the same period.
+   Since 2026-12-07 (audit F2) also **for the top block only** (`_borrow_columns_top_block`): the rows at the
+   top of a page that carry the statement the previous page's last named row carries (adjacent lines, ≤ 2
+   pitches apart) borrow the previous page's other columns, valid only inside that block (`y_lo..y_hi`), when
+   every figure of the block stands in a column of the previous page with its own period — the whole-page
+   rule refuses when a table of another layout follows lower on the page. Single-panel pages. Serasa_25 p3: the
+   DRE tail's N-1 (0 / 18.522 / -2.463) came back under the «Necessidade de capital de giro» analysis with its
+   own N-1 column; elsewhere only note pages changed, checked (WEG p37 «WEG (UK) Ltd.» against the page image,
+   ALUBAR p30 Controladora 2025 393.530 against its header). Counter `columns_borrowed_top_block`. A line the
+   recovery creates at the top of a SERASA page takes the DRE the previous page left open, like Stage-1 step 2b.
 7. **METADATA.** `DURATION` missing → Serasa «COMPREENDE NN MES(ES)» → `normalized_months`.
 8. **COLUMN PERIOD FROM THE PRINTED HEADER** (Stage-1 step 2c'', `apply_header_periods`, 2026-11-12). This
    is the one place where the module SETS a period.

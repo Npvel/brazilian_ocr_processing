@@ -146,6 +146,28 @@ MERGE_INTO = {
     "SHORT_TERM_INVESTMENTS": "cashAndSecuritiesAmount",
 }
 
+# Aliases of the sources (labels_OLD.yaml) REMOVED from a field by a user decision. The source file is
+# kept as it was; the decision lives here, next to the other overrides. Every entry must match an alias
+# of the field's sources (normalized), otherwise the build stops — a typo can never keep the alias.
+# Leases are NOT credits and loans (user decision 2026-11-12, GUABI audit G3, IFRS 16 lease
+# liabilities): labels_OLD.yaml listed lease captions WITH a qualifier under SHORT_TERM_DEBT /
+# LONG_TERM_DEBT, so a «Passivo de arrendamento circulante» was labelled a loan while the same caption
+# under a «Circulante» header was not — one rule now: a lease line is never a loan.
+DROP_ALIASES = {
+    "shortTermLiabilitiesAmount": [
+        "arrendamentos a pagar curto prazo",
+        "obrigacoes por arrendamento curto prazo",
+        "passivo de arrendamento circulante",
+        "arrendamento mercantil curto prazo",
+    ],
+    "longTermLiabilitiesAmount": [
+        "arrendamentos a pagar nao circulante",
+        "obrigacoes por arrendamento nao circulante",
+        "passivo de arrendamento nao circulante",
+        "arrendamento mercantil nao circulante",
+    ],
+}
+
 # Extra aliases attached directly to an SBS field that has no old-primary source.
 # financialAssetsAmount (#7, "Financial assets — investments, securities, loans
 # granted") is the NON-CURRENT home for securities/investments. These captions
@@ -179,6 +201,11 @@ EXTRA_ALIASES = {
         # a Valor Justo através do Resultado» (WEG, ZAMP) — shared with cash (securities twin group)
         "tot investimentos",
         "aplicacoes financeiras avaliadas a valor justo atraves do resultado",
+        # user decision 2026-12-07 (I1, ITR_15 / Unipar 1.02.01.03 4.078, Copasa 1.02.01.03 84.832): ALL THREE IFRS 9
+        # categories of the CVM form are securities — current -> cash and securities, non-current -> financial
+        # assets (securities twin group); the current ones sit under 1.01.02, which the field already counts
+        "aplicacoes financeiras avaliadas ao custo amortizado",
+        "aplicacoes financeiras avaliadas a valor justo atraves de outros resultados abrangentes",
     ],
     # --- lexicon gaps found auditing real reports (HIGH confidence) ---------
     # Bare operating result (no 'bruto' -> that is gross profit; the foreign-token
@@ -504,6 +531,9 @@ AMBIGUITY_GROUPS = [
             "investimentos",
             "tot investimentos",
             "aplicacoes financeiras avaliadas a valor justo atraves do resultado",
+            # user decision 2026-12-07 (I1): the other two IFRS 9 categories, either section
+            "aplicacoes financeiras avaliadas ao custo amortizado",
+            "aplicacoes financeiras avaliadas a valor justo atraves de outros resultados abrangentes",
         ],
     },
 ]
@@ -594,7 +624,12 @@ EXTRA_SCOPE = {
 # ACCUMULATED amortisation, a contra-asset, never the period expense. Without the strict scope such a line was kept
 # as a cross-scope «depreciationAmount» with review (sbs_fields never used it: it values a field from its own
 # statements only).
-STRICT_SCOPE = {"provisions", "depreciationAmount"}
+# totalRemunWagesAmount (2026-12-07, audit I2 = UNP11): the personnel EXPENSE of the period is a DRE line; the
+# cash-flow «Salários e encargos sociais» is the change of salaries payable (working capital: Unipar
+# 6.01.02.06, MBP p14), never the expense — it was kept as a cross-scope label with review on 4 cash-flow lines
+# of the corpus + audits (sbs_fields never used it). A document whose DRE prints no personnel line simply has
+# no such field.
+STRICT_SCOPE = {"provisions", "depreciationAmount", "totalRemunWagesAmount"}
 
 # --------------------------------------------------------------------------- #
 # Structural address per field (consumed by the Stage-3 pipeline in
@@ -658,6 +693,18 @@ INCOME_TIER = {
     "posttaxProfitAmount": 9,
     "netGroupProfitAmount": 9,
     "dividendAmount": 10,
+}
+
+# DECISION TABLE 3b — the income TIERS of the Serasa Experian template (document_type SERASA), which prints
+# its lines in a fixed order of its own: … RESULT ATIVIDADE (EBIT, tier 5) · RESULT FINANCEIRO · OUT REC OPER
+# (other operating income) · RESULT OPERACIONAL · RESULTADO ANTES IR · PROV IR · RESULT EXERCICIO · DIVIDENDOS
+# · RESULTADO LIQUIDO · GIR DA ATIVIDADE (EBITDA, the last line). With the generic tiers the order check flagged
+# OUT REC OPER after the EBIT line and the EBITDA line after DIVIDENDOS / RESULT EXERCICIO on all 10 Serasa
+# reports of the corpus and audits (audit 2026-11-12, F4: false red rows since the «Review» column, 2026-11-05).
+# Only the order check reads this table; the generic tiers stay for everything else.
+INCOME_TIER_SERASA = {
+    "nonTradingIncomeAmount": 5,      # printed after the EBIT line: the same tier, never an anomaly
+    "ebitdaAmount": 11,               # printed last, after the dividends
 }
 
 
@@ -758,6 +805,15 @@ def main():
         # extra aliases attached directly to a field with no old-primary source
         aliases += EXTRA_ALIASES.get(sbs_field, [])
 
+        # aliases removed by a user decision (DROP_ALIASES): each must be present in the sources
+        drop = {normalize(a) for a in DROP_ALIASES.get(sbs_field, [])}
+        missing_drop = drop - {normalize(a) for a in aliases}
+        if missing_drop:
+            print(f"!! DROP_ALIASES for {sbs_field}: not among its aliases: {sorted(missing_drop)}",
+                  file=sys.stderr)
+            sys.exit(1)
+        aliases = [a for a in aliases if normalize(a) not in drop]
+
         # de-dup aliases by normalized form, keep first raw spelling
         seen, deduped = set(), []
         for a in aliases:
@@ -825,6 +881,8 @@ def main():
         }
         if sbs_field in STRICT_SCOPE:
             entry["strict_scope"] = True
+        if sbs_field in INCOME_TIER_SERASA:
+            entry["income_tier_serasa"] = INCOME_TIER_SERASA[sbs_field]
         if exact_only:
             entry["exact_aliases"] = exact_only
         if merged_from:

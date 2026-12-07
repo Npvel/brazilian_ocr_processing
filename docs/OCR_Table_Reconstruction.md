@@ -518,6 +518,16 @@ synthetic rows with `label = null`: a cluster is bounded from its **top member**
 (no drifting average, so adjacent lines can never chain) and never takes two figures of the same column.
 This satisfies the requirement that **amount-only rows must still appear, in their correct position**.
 
+**Serasa: the DRE continued at the top of the next page** (since 2026-12-07, audit F1). On a SERASA report an
+orphan with no named row above it and the first named row more than `ORPHAN_CONTINUATION_GAP_PITCHES` (10)
+line pitches lower takes the statement of the previous page's last named row — unless that row closes the
+DRE (`SERASA_DRE_CLOSING`: «GIR DA ATIVIDADE (EBITDA)», «RESULTADO LIQUIDO»). Serasa_25 printed the tail
+DIVIDENDOS / RESULTADO LIQUIDO / GIR DA ATIVIDADE (EBITDA) at the top of p3, without names (6051), 0.76 of the
+page above the «Necessidade de capital de giro» analysis the provider tags BALANCE_LIABILITIES: the row
+below won and the tail landed on the balance sheet. Single-panel pages only; the words line recovery uses the
+same rule. Measured as a general rule (any document) it re-tagged ~200 note / analysis rows of 12 documents
+without any export effect and was wrong where the DRE had closed (serasa2 p5), so it stays Serasa-only.
+
 ### Step 2c — Period from the column grid (`correct_periods_by_column_grid`)
 
 Per page and panel, figures are clustered by their **right edge** (`x_max`, numbers are right-aligned)
@@ -708,7 +718,12 @@ words-free one exactly. See [`Words_Recovery.md`](Words_Recovery.md).
 On a SERASA report (provider tag), every row outside the statement zone — first balance row ..
 the income statement's closing line `GIR DA ATIVIDADE (EBITDA)` (fallback `RESULTADO LIQUIDO`) plus the
 rows printed right after it — is tagged `serasa_analysis` (template-based, no OCR words needed; checked
-against the words-based zones of the 7 Serasa reports in `harness/ground_truth.yaml`). The document's
+against the words-based zones of the 7 Serasa reports in `harness/ground_truth.yaml`). When neither closing
+line is found — their names lost (Serasa_25 words-free, audit F3) — the zone ends with the last NAMED row of
+the first contiguous run of income rows plus at most `SERASA_TAIL_ROWS` (3) adjacent unnamed rows on its page
+or at the top of the next one (`_serasa_dre_block_end`, since 2026-12-07; report `rows.serasa_zone_end_by_block`).
+Before, the end stayed open and the whole analysis reached the balance sheet unflagged. «The last income row
+of the document» would not do: serasa2's analysis carries INCOME_* tags too. The document's
 number format is detected once (`detect_number_format`); a US-style document has its figures rewritten in
 Brazilian notation (`to_br_number`, original in `value_raw`), so every downstream parser is unchanged.
 `infer_unit_from_cents`: when no `UNIT` is printed and ≥ 80 % of the figures carry centavos («…,37»), the

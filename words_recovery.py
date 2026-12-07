@@ -341,6 +341,54 @@ def _borrow_columns(P, Q):
     return n
 
 
+def _borrow_columns_top_block(P, Q):
+    """The statement of the previous page Q continued at the TOP of page P, with a column lost there
+    entirely, while a table of another layout follows lower on P — _borrow_columns refuses (P's grid is not Q's
+    grid). Audit 2026-11-12, F2, Serasa_25 p3: the DRE tail (DIVIDENDOS / RESULTADO LIQUIDO / GIR DA ATIVIDADE)
+    came with its N column only — the N-1 column of p2 lost there — and the «Necessidade de capital de giro»
+    analysis below has its own N-1 column (x 0.686). The top block = P's rows from the top that carry the
+    statement Q's last named row carries, adjacent lines (<= 2 pitches apart). Every figure of the block must
+    stand in a column of Q with its own period; Q's other columns are added to P's grid, valid only inside the
+    block (y_lo..y_hi, like the columns of step 2c''). Single-panel pages only. Returns the number added."""
+    if P.page in (P.panels or {}) or Q.page in (Q.panels or {}):
+        return 0
+    S = P.S
+    q_named = [r for r in Q.rows if r.get("label")]
+    if not q_named:
+        return 0
+    stmt = max(q_named, key=S.row_ref_y)["statement"]
+    block = []
+    for r in sorted(P.rows, key=S.row_ref_y):
+        if r["statement"] != stmt:
+            break
+        if block and S.row_ref_y(r) - S.row_ref_y(block[-1]) > 2 * P.pitch:
+            break
+        block.append(r)
+    figs = [a for r in block for a in r["amounts"] if is_figure(a["value"], P.number_format)]
+    qcols = [q for q in Q.columns.get(0, []) if q.get("period") and not (q.get("borrowed") or q.get("header")
+                                                                        or "y_lo" in q)]
+    if not figs or not qcols:
+        return 0
+    used = set()
+    for a in figs:
+        hit = [i for i, q in enumerate(qcols)
+               if q["lo"] - COLUMN_MARGIN <= a["loc"]["x_max"] <= q["hi"] + COLUMN_MARGIN]
+        if len(hit) != 1 or qcols[hit[0]]["period"] != a["period"]:
+            return 0                     # the block does not print Q's layout: nothing borrowed
+        used.add(hit[0])
+    y_lo = S.row_ref_y(block[0]) - P.pitch
+    y_hi = S.row_ref_y(block[-1]) + P.pitch
+    pcols = P.columns.setdefault(0, [])
+    n = 0
+    for i, q in enumerate(qcols):
+        if i in used or any(_cols_match(p, q) for p in pcols if "y_lo" not in p):
+            continue
+        pcols.append(dict(q, borrowed=True, y_lo=y_lo, y_hi=y_hi))
+        n += 1
+    pcols.sort(key=lambda c: c["lo"])
+    return n
+
+
 def _apply_label(row, lab, y, c):
     row["label"] = lab["text"]
     row["label_source"] = "ocr_words"
@@ -361,14 +409,15 @@ def _apply_label(row, lab, y, c):
         c["labels_wrapped"] += 1
 
 
-def recover(rows, words, report, S, number_format="BR", zones=None, header_cols=None):
+def recover(rows, words, report, S, number_format="BR", zones=None, header_cols=None, serasa=False):
     """
     Recover lost cells, lost lines and lost labels of the Stage-1 `rows` (in place) from the
     OCR words layer `words` (list per page of {word, coordinates}). `S` = the structure_ocr
     module (geometry helpers: tolerance, panels, statement routing). `zones` = Stage-1 header zones
     (step 2c', optional): their columns join the page grid; `header_cols` = the lost columns step 2c''
     found under their printed header (apply_header_periods()["cols"], optional) join it too.
-    Counters -> report["words"].
+    `serasa` = a Serasa Experian report: a recovered line at the top of a page continues the DRE the
+    previous page left open (the routing rule of Stage-1 step 2b, F1). Counters -> report["words"].
     """
     c = report.setdefault("words", Counter())
     if not words:
@@ -393,6 +442,12 @@ def recover(rows, words, report, S, number_format="BR", zones=None, header_cols=
         for nb in (page - 1, page + 1):
             if nb in pages:
                 c["columns_borrowed"] += _borrow_columns(P, pages[nb])
+    for page, P in pages.items():
+        # the statement of the previous page continued at the top of this one, a lost column of it (F2)
+        if page - 1 in pages:
+            n = _borrow_columns_top_block(P, pages[page - 1])
+            if n:
+                c["columns_borrowed_top_block"] += n
 
     new_rows, absorbed_ids = [], set()
     for page, P in pages.items():
@@ -466,7 +521,8 @@ def recover(rows, words, report, S, number_format="BR", zones=None, header_cols=
                 if len(cl) < 2 and (lab is None or _digits(cl[0]["value"]) < LINE_MIN_DIGITS):
                     c["skip_lone_figure"] += 1          # one figure: too little evidence of a line
                     continue
-                stmt = S._statement_for_orphan(page, cl[0]["loc"], panels, prow, pitch.get(page, doc_pitch))
+                stmt = S._statement_for_orphan(page, cl[0]["loc"], panels, prow, pitch.get(page, doc_pitch),
+                                               by_page.get(page - 1, []), serasa)
                 if stmt is None:
                     c["skip_no_statement"] += 1
                     continue

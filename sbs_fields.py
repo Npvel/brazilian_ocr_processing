@@ -89,6 +89,51 @@ HELD_FOR_SALE_FIELD = {"BALANCE_ASSETS_LST": "totalCurrentAssetsAmount",
                        "BALANCE_LIABILITIES_LST": "financialLiabilitiesShortTerm"}
 
 
+# Right-of-use assets (IFRS 16) are NOT fixed / intangible assets — user decision 2026-12-07 (Q1, COBASI audit),
+# consistent with «leases are not loans» and «D&A without the right-of-use amortisation»: a CVM form prints the
+# right of use as a sub-line of the code the field takes (1.02.03 Imobilizado -> 1.02.03.02 «Direito de Uso em
+# Arrendamento»: COBASI 722.601 of 1.353.193; 1.02.04 Intangível -> 1.02.04.01.02 «Ativo de direito de uso»:
+# ZAMP), so the field is that line MINUS its right-of-use sub-lines. A DFP prints «Direito de uso» as a line of
+# its own, which carries no field: nothing to subtract there.
+ROU_EXCLUDED_FIELDS = {"fixedAssetsAmount", "intangibleAssetsAmount"}
+_ROU_CAPTION = re.compile(r"\bdireitos? de uso\b")
+
+
+def _without_right_of_use(cs, seq):
+    """(candidates — a coded one with right-of-use sub-lines gets its `net` values —, note or None). The
+    sub-lines are the exported rows whose code descends from the candidate's and whose caption names the right
+    of use; the shallowest ones only (a sub-line under another sub-line is not subtracted twice)."""
+    out, notes = [], []
+    for c in cs:
+        code = c["row"].get("code")
+        rou = [(r, v) for r, v in seq
+               if code and str(r.get("code") or "").startswith(code + ".") and _ROU_CAPTION.search(_norm(r.get("label")))]
+        rcodes = [r["code"] for r, _ in rou]
+        rou = [(r, v) for r, v in rou if not any(r["code"].startswith(o + ".") for o in rcodes if o != r["code"])]
+        if not rou:
+            out.append(c)
+            continue
+        net = {}
+        for p in PERIODS:
+            v = c["values"][p]
+            net[p] = None if v is None else v - sum(rv[p] for _, rv in rou if rv[p] is not None)
+        out.append(dict(c, net=net))
+        for r, rv in rou:
+            notes.append(f"{r.get('code')} {r.get('label')} "
+                         f"{' / '.join('-' if rv[p] is None else f'{rv[p]:,.0f}'.replace(',', '.') for p in ('AMOUNT_N-1', 'AMOUNT_N'))}")
+    note = ("right of use not included (user decision 2026-12-07), subtracted: " + "; ".join(notes)) if notes else None
+    return out, note
+
+
+# The pre-tax profit printed ONLY in the cash flow — user decision 2026-12-07 (Nissan, audit 2026-11-12): the DRE
+# goes from the operating lines straight to the net loss (no pre-tax, no tax line), the cash flow starts from
+# «Lucro (prejuízo) do exercício antes do imposto de renda e contribuição social diferidos» (875.395) / 37.683 —
+# exactly the DRE net result. Taken only when PROVEN: post-tax (DRE) = that line ± tax (DRE; a DRE without a tax
+# line leaves 0 — the zero_by_identity rule of _resolve), never as a guess.
+_PRETAX_CAPTION = re.compile(r"^(lucro|resultado|prejuizo)\b.*\bantes\b.*\b(imposto|impostos|ir|irpj|csll|tributos|"
+                             r"contribuicao)\b")
+
+
 def _is_held_for_sale(group, label):
     """«Ativo(s) (não circulante(s)) mantido(s) / disponível(is) para venda» on the assets side (not the IAS 39
     «ativos financeiros disponíveis para venda» investments); «Passivo(s) … venda» on the liabilities side."""
@@ -163,10 +208,24 @@ def _candidates(output, mapping_fields):
         if f in CURRENT_FIELDS:
             cs, note = _current_only(cs, cand, home)
             notes += [note] if note else []
+        if f in ROU_EXCLUDED_FIELDS:
+            cs, note = _without_right_of_use(cs, seq[home])
+            notes += [note] if note else []
         out[f] = {"statement": home, "cands": cs, "note": "; ".join(notes) or None, "dropped": dropped}
     for f, hs in held.items():
         if f in out:
             out[f]["held_for_sale"] = hs
+    if "pretaxProfitAmount" not in out:
+        # the DRE prints no pre-tax line: the ONE pre-tax line of the cash flow (its starting profit) is offered —
+        # compute() keeps it only where post-tax = pre-tax ± tax holds with the DRE's figures (PRETAX_FROM_CASH_FLOW)
+        pre = [(r, v) for r, v in seq.get("CASH_FLOW_LST", []) if _PRETAX_CAPTION.search(_norm(r.get("label")))]
+        if len(pre) == 1:
+            r, v = pre[0]
+            out["pretaxProfitAmount"] = {
+                "statement": "CASH_FLOW_LST", "dropped": [], "from_cash_flow": True,
+                "cands": [{"group": "CASH_FLOW_LST", "order": order + 1, "row": r, "values": v, "from_cash_flow": True}],
+                "note": "the DRE prints no pre-tax line: the cash flow's, proven by post-tax = pre-tax ± tax "
+                        "(user decision 2026-12-07)"}
     return out, cons, fin_order
 
 
@@ -298,14 +357,19 @@ def _total_of_components(vals):
 
 
 def _options(field, cands, period, fin_order):
-    """[default option, alternatives...] for one field and period (None if no value)."""
-    vals = [(c, c["values"][period]) for c in cands if c["values"][period] is not None]
+    """[default option, alternatives...] for one field and period (None if no value). A candidate's `net`
+    values (the right of use subtracted, ROU_EXCLUDED_FIELDS) stand for its printed ones."""
+    vals = [(c, (c.get("net") or c["values"])[period]) for c in cands if (c.get("net") or c["values"])[period] is not None]
     if not vals:
         return None
     if len(vals) == 1:
         c, v = vals[0]
         method = ("figures_on_next_line" if c.get("next_line")
                   else "total_of_components" if c.get("has_components") else "single")
+        if method == "single" and c.get("net"):
+            method = "single_minus_right_of_use"
+        elif method == "single" and c.get("from_cash_flow"):
+            method = "cash_flow+identity"
         return [_option(v, method, [c])]
     alts = []
     total = _total_of_components(vals)
@@ -487,6 +551,15 @@ def compute(output, mapping_fields):
             if d.get("held_for_sale"):
                 _held_for_sale_option(opts.get(f), d["held_for_sale"], p)
         choice = {f: dict(o[0]) for f, o in opts.items() if o}
+        pre = cands.get("pretaxProfitAmount")
+        if pre and pre.get("from_cash_flow") and "pretaxProfitAmount" in choice:
+            # the cash flow's pre-tax line stands only where the DRE's figures prove it — otherwise it is
+            # dropped BEFORE the identities run (an unproven line must not flag the DRE's net income / tax)
+            post, tax = choice.get("posttaxProfitAmount"), choice.get("incomeTaxExpenseRefundAmount")
+            if not (post and _holds("signed", post["value"],
+                                    [choice["pretaxProfitAmount"]["value"], tax["value"] if tax else 0.0])):
+                choice.pop("pretaxProfitAmount")
+                opts["pretaxProfitAmount"] = None
         derived = _derive_total_liabilities(choice, opts, cands, after=False)
         _resolve(choice, opts, p, checks, skip=("totalLiabilitiesAmount",) if derived else ())
         _derive_total_liabilities(choice, opts, cands, after=True)
@@ -508,6 +581,8 @@ def compute(output, mapping_fields):
     for f in sorted(set(cands) | {f for ch in per_period.values() for f in ch}):
         d = cands.get(f) or {"statement": ((mapping_fields or {}).get(f, {}).get("allowed_statements") or [None])[0],
                              "cands": [], "note": None}
+        if d.get("from_cash_flow") and all(per_period[p].get(f) is None for p in PERIODS):
+            continue          # the cash flow's pre-tax line was proven in no period: no field at all
         entry = {"statement": d["statement"]}
         used = set()
         review = False

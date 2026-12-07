@@ -29,7 +29,6 @@ authoritative description; this is a summary):
         else RECOVERED (kept + cross_scope + needs_review). Double-home fields
         (depreciation / dividend / posttax / income-tax) are allowed in two
         statements. (This REPLACED the older "scope is only a tie-breaker" rule.)
-    4)  STRUCT-VALIDATE — FLAG-ONLY income-tier order + balance side checks.
     SERASA) NET-INCOME — doc-type-gated: the Serasa template's second net-income
         line ("RESULTADO LIQUIDO" after dividends) is cleared (post-tax profit is
         the before-dividends figure).
@@ -40,6 +39,9 @@ authoritative description; this is a summary):
         respecting the statement's canonical order (income_tier sequence), not
         blindly the first — so a total printed both at the top and at its proper
         bottom keeps the bottom copy; ties / non-income buckets keep the earliest.
+    4)  STRUCT-VALIDATE — FLAG-ONLY income-tier order + balance side checks, run
+        LAST (since 2026-12-07) on the final labels, duplicates skipped; the Serasa
+        template keeps its own tiers (income_tier_serasa).
 
 Tagging philosophy: "tag, never delete". Coverage = all matched rows regardless
 of page_class; downstream (the Excel exporter) filters on page_class / doc type.
@@ -271,6 +273,7 @@ def load_mapping(path=MAPPING_PATH):
         fc[fname] = {
             "canonical_ordinal": spec.get("canonical_ordinal"),
             "income_tier": spec.get("income_tier"),
+            "income_tier_serasa": spec.get("income_tier_serasa"),
             "home_statement": spec.get("home_statement"),
             "allowed_statements": spec.get("allowed_statements") or [],
             "home_section": spec.get("home_section"),
@@ -431,7 +434,7 @@ def _is_small_span(rows):
     return len(pages) == 2 and pages[1] == pages[0] + 1
 
 
-def _resolve_empty_label(rows, idx, scope, sections, tree=None):
+def _resolve_empty_label(rows, idx, scope, sections, tree=None, period="AMOUNT_N"):
     """
     Try to assign an SBS field to a label_null row (a subtotal whose name the OCR
     dropped) — balance scopes only, conservative. Returns (field|None, method,
@@ -441,7 +444,8 @@ def _resolve_empty_label(rows, idx, scope, sections, tree=None):
     preceding *detail* rows (named, non-subtotal) of the same positional section.
     That marks it as the section total -> the matching totalCurrent/Fixed or
     short/longTerm field. A value equal to an adjacent row (OCR duplicate/shift)
-    is explicitly NOT assigned.
+    is explicitly NOT assigned. `period` = AMOUNT_N-1 for a row whose N figure is
+    missing (_lost_n), with `tree` built on the N-1 figures.
     """
     if scope not in {"BALANCE_ASSETS_LST", "BALANCE_LIABILITIES_LST"}:
         return None, None, None
@@ -450,9 +454,10 @@ def _resolve_empty_label(rows, idx, scope, sections, tree=None):
     # any other the row carries. Taking "the first AMOUNT_N cell" of each row mixed them as
     # soon as a row's Controladora cell was empty (a dash) and another's was not.
     page_rows = [r for r in rows if r.get("page_nb") == rows[idx].get("page_nb")]
-    order = [_perspective(page_rows)] + [_at_key(c) for c in rows[idx].get("columns", [])
-                                         if c.get("period") == "AMOUNT_N"]
-    results = [_resolve_empty_label_in(rows, idx, scope, sections, at, tree) for at in dict.fromkeys(order)]
+    order = [_perspective(page_rows, period)] + [_at_key(c) for c in rows[idx].get("columns", [])
+                                                 if c.get("period") == period]
+    results = [_resolve_empty_label_in(rows, idx, scope, sections, at, tree, period)
+               for at in dict.fromkeys(order)]
     return next((res for res in results if res[0] is not None), results[0])
 
 
@@ -467,22 +472,23 @@ _TREE_TOL_ABS = 2.0          # thousands rounding of printed statements
 _TREE_TOL_REL = 0.0002
 
 
-def _subtotal_tree(rows):
+def _subtotal_tree(rows, period="AMOUNT_N"):
     """Stack parse of every page of a balance bucket in print order, inside the page's account
     perspective: a row equal to the sum of the last k>=2 open items (details or subtotals already
     closed) closes them. A subtotal that closes EVERYTHING still open on the page and has a
     subtotal among its children is the page's GRAND total (total assets / total liabilities +
     equity): it sums the section totals, it is not one of them (Guabi p1: unnamed 391.259 =
-    231.003 + 160.256). Returns {"parent", "children", "grand", "at": {page: at}}."""
+    231.003 + 160.256). Returns {"parent", "children", "grand", "at": {page: at}}. Built on the
+    AMOUNT_N figures; `period` = AMOUNT_N-1 for the rows whose N figure is missing (_lost_n)."""
     parent, children, persp, grand = {}, {}, {}, set()
     pages = defaultdict(list)
     for i, r in enumerate(rows):
         pages[r.get("page_nb")].append(i)
     for pg, idxs in pages.items():
-        at = persp[pg] = _perspective([rows[i] for i in idxs])
+        at = persp[pg] = _perspective([rows[i] for i in idxs], period)
         stack = []
         for i in idxs:
-            v = _amount_n(rows[i], at)
+            v = _amount_n(rows[i], at, period)
             if v is None:
                 continue
             s, best = 0.0, None
@@ -540,16 +546,16 @@ def _leaf_labels(rows, idx, tree):
     return out
 
 
-def _resolve_empty_label_in(rows, idx, scope, sections, at, tree=None):
-    """_resolve_empty_label within one account perspective `at` (an _at_key)."""
+def _resolve_empty_label_in(rows, idx, scope, sections, at, tree=None, period="AMOUNT_N"):
+    """_resolve_empty_label within one account perspective `at` (an _at_key), on the `period` figures."""
     field_for = _SECTION_TOTAL_FIELD
 
     def amt_n(r):
-        return _amount_n(r, at)
+        return _amount_n(r, at, period)
 
     target = amt_n(rows[idx])
     if target is None:
-        return None, "empty_label_unresolved", "no AMOUNT_N value"
+        return None, "empty_label_unresolved", f"no {period} value"
 
     # OCR duplicate/shift guard: identical to an immediate neighbour's value — unless the subtotal
     # tree proves it is the subtotal of a one-line block summed by the page's grand total.
@@ -586,7 +592,7 @@ def _resolve_empty_label_in(rows, idx, scope, sections, at, tree=None):
     elif kids and tree["at"].get(rows[idx].get("page_nb")) == at:
         # a section total printed after block subtotals (1Q26 p21: non-current = long-term
         # receivables subtotal + fixed-assets subtotal): the tree proves the sum
-        run = [_amount_n(rows[k], at) for k in kids]
+        run = [_amount_n(rows[k], at, period) for k in kids]
         run_labels = _leaf_labels(rows, idx, tree)
         s = sum(run)
     elif not run:
@@ -649,24 +655,33 @@ def _at_key(c):
     return a
 
 
-def _perspective(rows):
+def _perspective(rows, period="AMOUNT_N"):
     """The ONE account perspective balance arithmetic runs in for these rows: consolidated if
-    presented (user rule 2026-11-04), else the most frequent among their AMOUNT_N cells."""
-    cnt = Counter(_at_key(c) for r in rows for c in r.get("columns", []) if c.get("period") == "AMOUNT_N")
+    presented (user rule 2026-11-04), else the most frequent among their `period` (AMOUNT_N) cells."""
+    cnt = Counter(_at_key(c) for r in rows for c in r.get("columns", []) if c.get("period") == period)
     if not cnt:
         return ""
     return "consolidado" if "consolidado" in cnt else cnt.most_common(1)[0][0]
 
 
-def _amount_n(row, at=None):
-    """AMOUNT_N value of a row as a float, or None. `at` (an _at_key) restricts it to one
+def _amount_n(row, at=None, period="AMOUNT_N"):
+    """AMOUNT_N (or `period`) value of a row as a float, or None. `at` (an _at_key) restricts it to one
     account perspective — Controladora and Consolidado figures must never be summed together."""
     for c in row.get("columns", []):
-        if c.get("period") == "AMOUNT_N" and (at is None or _at_key(c) == at):
+        if c.get("period") == period and (at is None or _at_key(c) == at):
             v = parse_amount(c.get("value"))
             if v is not None:
                 return v
     return None
+
+
+def _lost_n(row):
+    """True when a row has no AMOUNT_N figure at all (in any perspective) but an AMOUNT_N-1 one — the
+    extraction lost its N cell (audit 2026-11-12, G2, GUABI words-free: agent 6051 lost the 2025 column of the
+    right panel — four unnamed liability subtotals came with their N-1 only), or N is printed as a dash. The
+    N arithmetic cannot say anything about such a row; its subtotal arithmetic runs in N-1: same rule, same
+    subtotal tree, built on the N-1 figures."""
+    return _amount_n(row) is None and _amount_n(row, period="AMOUNT_N-1") is not None
 
 
 def _has_dash(row):
@@ -1149,14 +1164,24 @@ _FIN_RESULT_CAPTIONS = ("resultado financeiro", "result financeiro", "res financ
                         "receitas financeiras", "receita financeira", "rec financeiras",
                         "despesas financeiras", "despesa financeira", "desp financeiras")
 _FIN_RESULT_FIELDS = {"interestPaidAmount", "interestIncomeAndSimilarAmount"}
+# The top lines of an income statement: a row with one of these fields starts the NEXT statement (a
+# Controladora / Consolidado copy on the next page, or a second DRE further down the same page)
+_DRE_TOP_FIELDS = {"turnoverAmount", "rawMaterialsAndConsumablesAmount", "grossProfitAmount"}
 
 
 def _stage_ebit_before_financial(statements, stats):
-    seen_fin = {}
+    """The flag «a financial-result line was printed» runs over the income bucket in print order ACROSS
+    pages — a DRE continued on the next page keeps it (Serasa 3029806, 2026-12-07: «RESULT FINANCEIRO» at the
+    foot of p3, «RESULT OPERACIONAL» at the top of p4 kept the EBIT label; sbs_fields was right, the Excel
+    label was not) — and it is reset by the top lines of the next statement (turnover / COGS / gross profit):
+    a second DRE on the same or the next page has its own EBIT (before: the flag was per page — it never
+    crossed a page and was never reset inside one)."""
+    seen_fin = False
     for r in statements.get("INCOME_STATEMENT_LST") or []:
-        pg = r.get("page_nb")
         lab = normalize(r.get("label") or "")
-        if r.get("sbs_label") == "operatingProfitAmount" and seen_fin.get(pg) and not r.get("code"):
+        if r.get("sbs_label") in _DRE_TOP_FIELDS:
+            seen_fin = False
+        if r.get("sbs_label") == "operatingProfitAmount" and seen_fin and not r.get("code"):
             r["sbs_label"] = None
             r.pop("sbs_scope", None)
             r["sbs_blocked_reason"] = "after_financial_result"
@@ -1167,7 +1192,7 @@ def _stage_ebit_before_financial(statements, stats):
             continue
         if r.get("columns") and (r.get("sbs_label") in _FIN_RESULT_FIELDS
                                  or lab.startswith(_FIN_RESULT_CAPTIONS)):
-            seen_fin[pg] = True
+            seen_fin = True
     return stats
 
 
@@ -1243,6 +1268,7 @@ def _stage_empty_label(rows, stmt_name, sections, stats):
         return stats
     small_span = _is_small_span(rows)
     tree = _subtotal_tree(rows)
+    tree_n1 = None
     for idx, row in enumerate(rows):
         if row.get("label"):
             continue
@@ -1250,7 +1276,15 @@ def _stage_empty_label(rows, stmt_name, sections, stats):
         shown = small_span or str(row.get("page_class", "")).startswith("PRIMARY")
         if not shown:
             continue
-        if idx in tree["grand"]:
+        period, tr, on = "AMOUNT_N", tree, ""
+        if _lost_n(row):
+            # no N figure (lost by the extraction, or a dash): the same arithmetic on the N-1 figures,
+            # with the subtotal tree of the N-1 figures (audit 2026-11-12, G2)
+            if tree_n1 is None:
+                tree_n1 = _subtotal_tree(rows, "AMOUNT_N-1")
+            period, tr, on = "AMOUNT_N-1", tree_n1, " (on AMOUNT_N-1: the row has no AMOUNT_N figure)"
+            stats["empty_label_on_n1"] += 1
+        if idx in tr["grand"]:
             # the page's grand total, printed without a name: on the assets side it IS total
             # assets; on the liabilities side (liabilities + equity) it has no SBS field
             # (totalLiabilitiesAmount = ST + LT, derived in PASS 2 — never the grand total)
@@ -1260,24 +1294,26 @@ def _stage_empty_label(rows, stmt_name, sections, stats):
                 row["sbs_label"] = "totalAssetsAmount"
                 row["sbs_scope"] = "in_scope"
                 row["sbs_match_method"] = "empty_label_arith"
-                row["sbs_review_reason"] = "grand total = sum of the section totals"
+                row["sbs_review_reason"] = "grand total = sum of the section totals" + on
                 stats["empty_label_resolved"] += 1
                 stats["field_totalAssetsAmount"] += 1
             else:
                 row["sbs_match_method"] = "empty_label_grand_total"
-                row["sbs_review_reason"] = "grand total (sum of the section totals) — no SBS field"
+                row["sbs_review_reason"] = "grand total (sum of the section totals) — no SBS field" + on
                 stats["empty_label_grand_total"] += 1
             continue
-        p = _is_intermediate(rows, idx, tree)
+        p = _is_intermediate(rows, idx, tr)
         if p is not None:
             # a block subtotal inside a section (e.g. «Realizável a longo prazo»): it has no SBS
             # field, like a detail line — not a review case
             row["sbs_match_method"] = "empty_label_intermediate"
             row["sbs_review_reason"] = (f"intermediate subtotal: part of the subtotal "
-                                        f"{rows[p].get('label') or rows[p].get('sbs_label') or 'unnamed'!r}")
+                                        f"{rows[p].get('label') or rows[p].get('sbs_label') or 'unnamed'!r}" + on)
             stats["empty_label_intermediate"] += 1
             continue
-        ef, em, er = _resolve_empty_label(rows, idx, stmt_name, sections, tree)
+        ef, em, er = _resolve_empty_label(rows, idx, stmt_name, sections, tr, period)
+        if er and on:
+            er += on
         if em is None:
             continue
         row["sbs_match_method"] = em
@@ -1291,6 +1327,28 @@ def _stage_empty_label(rows, stmt_name, sections, stats):
         else:
             row["needs_review"] = True
             stats["empty_label_unresolved"] += 1
+    return stats
+
+
+# CVM 6.01.02 «Variações nos Ativos e Passivos» (indirect cash flow): its lines are the period's CHANGES of
+# balance items — receivables, inventories, suppliers, salaries / taxes payable — never an SBS field (audit
+# 2026-11-12, I2 = UNP11 of 2026-11-04: Unipar 6.01.02.06 «Salários e Encargos Sociais» took
+# totalRemunWagesAmount and 6.01.02.08 «Imposto de Renda e Contribuição Social» incomeTaxExpenseRefundAmount —
+# false labels in the Excel; sbs_fields values those fields from the DRE only). Enabled only when the document
+# prints the 6.01.02 line itself as «Variações …»: the code is the CVM standard, the caption proves it.
+_WC_CODE = "6.01.02"
+
+
+def _stage_working_capital_changes(statements, stats):
+    cf = statements.get("CASH_FLOW_LST") or []
+    if not any(r.get("code") == _WC_CODE and normalize(r.get("label") or "").startswith("variac") for r in cf):
+        return stats
+    for r in cf:
+        if str(r.get("code") or "").startswith(_WC_CODE + ".") and r.get("sbs_label"):
+            r["sbs_label"] = None
+            r.pop("sbs_scope", None)
+            r["sbs_blocked_reason"] = "working_capital_change"
+            stats["working_capital_blocked"] += 1
     return stats
 
 
@@ -1348,22 +1406,33 @@ def _stage_scope_gate(statements, mapping, stats):
     return stats
 
 
-def _stage_struct_validate(statements, mapping, stats):
+def _stage_struct_validate(statements, mapping, stats, document_type=None):
     """Stage 4 (точка 5) — FLAG-ONLY structural checks. Income tier order
     (a later tier above an earlier one) and balance asset/liability side
     mismatch raise needs_review; a label is NEVER stripped (order anomalies are
-    often OCR row-shuffle, not a wrong label)."""
+    often OCR row-shuffle, not a wrong label). On a SERASA document the tiers of
+    the Serasa template stand where they differ (`income_tier_serasa`: other
+    operating income after the EBIT line, EBITDA printed last — audit F4)."""
     fc = mapping.get("_field_config", {})
     side_of = {"BALANCE_ASSETS_LST": "asset", "BALANCE_LIABILITIES_LST": "liab"}
 
-    # income tier monotonicity, per page-run
+    def tier(f):
+        if document_type == "SERASA" and fc[f].get("income_tier_serasa") is not None:
+            return fc[f]["income_tier_serasa"]
+        return fc[f].get("income_tier")
+
+    # income tier monotonicity, per page-run — on the rows that stay: this stage runs after dedup, and a
+    # duplicate (never exported) printed out of place no longer flags its neighbours (Alvorada p4: the net
+    # income printed at the top of the DRE flagged the turnover line, audit F4)
     inc = statements.get("INCOME_STATEMENT_LST", [])
     by_page = defaultdict(list)
     for idx, r in enumerate(inc):
         f = r.get("sbs_label")
-        if f and f in fc and fc[f].get("income_tier") \
+        if r.get("sbs_duplicate_of") is not None:
+            continue
+        if f and f in fc and tier(f) \
                 and fc[f]["home_statement"] == "INCOME_STATEMENT_LST":
-            by_page[r.get("page_nb")].append((idx, fc[f]["income_tier"]))
+            by_page[r.get("page_nb")].append((idx, tier(f)))
     for _pg, seq in by_page.items():
         for i in range(len(seq) - 1):
             if seq[i][1] > seq[i + 1][1]:
@@ -1379,7 +1448,7 @@ def _stage_struct_validate(statements, mapping, stats):
             continue
         for r in rows:
             f = r.get("sbs_label")
-            if not f or f not in fc:
+            if not f or f not in fc or r.get("sbs_duplicate_of") is not None:
                 continue
             if not fc[f].get("home_section"):
                 continue
@@ -1956,10 +2025,10 @@ def label_statements(statements, mapping, match_cfg, stats=None, document_type=N
                     row.pop("sbs_section", None)
 
     # PASS 2 — document-level stages (need all buckets labelled first).
+    _stage_working_capital_changes(statements, stats)     # before the scope gate: no cross-scope review on them
     _stage_scope_gate(statements, mapping, stats)
     _stage_capex_asset_lines(statements, stats)
     _stage_ebit_before_financial(statements, stats)
-    _stage_struct_validate(statements, mapping, stats)
     if document_type == "SERASA":
         _stage_serasa_net_income(statements, stats)
     # Arithmetic totalLiabilitiesAmount + equity-in-long-term fix. Runs after the
@@ -1967,6 +2036,11 @@ def label_statements(statements, mapping, match_cfg, stats=None, document_type=N
     # or synthesized total participates in deduplication consistently.
     _stage_balance_liability_totals(statements, mapping, stats, document_type)
     _stage_dedup(statements, mapping, stats)
+    # FLAG-ONLY order / side checks LAST (since 2026-12-07, audit F4), on the final labels: after the Serasa
+    # second net-income line lost its label (RESULT EXERCICIO · DIVIDENDOS · RESULTADO LIQUIDO is the template
+    # order, not an anomaly) and after dedup (a duplicate printed out of place is skipped). The stage only
+    # sets needs_review — no stage after it reads that flag.
+    _stage_struct_validate(statements, mapping, stats, document_type)
 
     # Strip internal bookkeeping that must not reach the public output.
     for rows in statements.values():

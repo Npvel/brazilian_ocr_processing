@@ -130,7 +130,8 @@ def extract_page_features(data, panel_of=None):
 # Anchor completeness per family
 # --------------------------------------------------------------------------- #
 def compute_anchor_hits(pages, cfg):
-    """page -> {family: [hit anchor ids]} for required anchors only."""
+    """page -> {family: [hit anchor ids]} for required anchors only. The y of every matching line is kept
+    in pages[pg]["anchor_y"][anchor id] (Layer 3c: does the closing anchor close the page?)."""
     stop = set(cfg["stopwords"])
     benign = set(cfg["benign_insertions"])
     thr = cfg["match_threshold"]
@@ -139,16 +140,34 @@ def compute_anchor_hits(pages, cfg):
     hits = defaultdict(dict)
     for pg, f in pages.items():
         names = f["names"]
+        f["anchor_y"] = {}
         for fam, fdef in stmts.items():
             fam_hits = []
             for a in fdef.get("required_anchors", []):
                 variants = anchor_variants(a)
-                if any(anchor_match(variants, raw, stop, benign, thr)[0]
-                       for _, raw, _ in names):
+                ys = [y for _, raw, y in names if anchor_match(variants, raw, stop, benign, thr)[0]]
+                if ys:
                     fam_hits.append(a["id"])
+                    f["anchor_y"][a["id"]] = ys
             if fam_hits:
                 hits[pg][fam] = fam_hits
     return hits, stop, benign, thr
+
+
+def _closes_page(page, fam, hits_here):
+    """The family's closing anchor (net income / financing total) is on the page AND printed BELOW the
+    top of the statement there — below the topmost of its other required anchors. A closing caption printed
+    above the statement's first line does not close it (Alvorada p4: «RESULTADO DO EXERCICIO» repeated at
+    the very top of the page, above the revenue; the DRE ends on p5 — audit G4, 2026-12-07, once «Resultado
+    do exercício» became a net-income anchor)."""
+    closing = CLOSING_ANCHOR[fam]
+    if closing not in hits_here:
+        return False
+    ay = page.get("anchor_y", {})
+    others = [y for aid in hits_here if aid != closing for y in ay.get(aid, [])]
+    if not others or not ay.get(closing):
+        return True
+    return max(ay[closing]) > min(others)
 
 
 def family_complete(pg, fam, hits, cfg):
@@ -520,7 +539,7 @@ def _multi_page_continuation(prelim, pages, hits):
         fam = v.get("family")
         if not v["page_class"].startswith("PRIMARY") or fam not in CLOSING_ANCHOR:
             continue
-        if CLOSING_ANCHOR[fam] in hits.get(pg, {}).get(fam, []):
+        if _closes_page(pages.get(pg) or {}, fam, hits.get(pg, {}).get(fam, [])):
             continue  # the statement closes on this page
         nxt = pg + 1
         w = prelim.get(nxt)

@@ -118,17 +118,17 @@ confidential data (git-ignored `*.json`).
 | File | Role | Run directly? |
 |---|---|---|
 | `structure_ocr.py` | **Entry point** — Stage 1 + Stage 2 + Stage 3; computes `document_type`; header zones (step 2c', #31) | Yes (CLI) |
-| `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); step 2c'' `apply_header_periods`: outside the zones, the period of a column from its printed header (#33); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
-| `sign_proof.py` | Stage-1 step 5b — lost minus / dash read as «1» repaired ONLY where the CVM code tree or a printed subtotal proves it (`sign_corrected` / `dash_corrected`, `value_raw`, `proof`); the income statement gets the dash test only, never a sign flip (#26); stdlib only | No (library) |
-| `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`) | No (library) |
+| `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); step 2c'' `apply_header_periods`: outside the zones, the period of a column from its printed header (#33); the top block of a page continuing the previous page borrows its columns inside the block (#35a); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
+| `sign_proof.py` | Stage-1 step 5b — lost minus / dash read as «1» repaired ONLY where the CVM code tree or a printed subtotal proves it (`sign_corrected` / `dash_corrected`, `value_raw`, `proof`); the income statement gets the dash test only, never a sign flip (#26); equations in a fixed (sorted) order — deterministic `proof` (#35h); stdlib only | No (library) |
+| `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`); right of use subtracted from fixed / intangible assets, pre-tax from the cash flow when proven (#35g) | No (library) |
 | `selection.py` | **Shared** — which rows / figures the export shows (`passing_rows`, `pick_cells`, `consolidado_filter`, ITR `form_pages`, `is_per_share`) and why a row is flagged (`review_reason`, the «Review» column); stdlib only, used by Excel, Streamlit, harness, `sbs_fields` | No (library) |
-| `classify_statements.py` | Stage-2 classifier (4 layers + safety-net) | No (library) |
+| `classify_statements.py` | Stage-2 classifier (4 layers + safety-net); layer 3c checks the closing anchor's position (`_closes_page`, #35e) | No (library) |
 | `doc_type.py` | **Shared** — document-type detection + filter policy (single source of truth) | No (library) |
 | `sbs_labeler.py` | Stage-3 SBS labeller (`sbs_label`) | Yes (CLI, post-process) |
 | `export_excel.py` | Stage-4 Allianz Excel export (metadata/balance/income/cash_flow/sbs_fields; flagged rows light red + «Review» column) | Yes (CLI) |
 | `app.py` | **Streamlit front-end** — upload/review/export; reuses `export_excel` (screen == Excel, incl. the «Review» column) | Yes (`streamlit run`) |
 | `.streamlit/config.toml` | **Config** — Streamlit Allianz theme + 50 MB upload limit | — |
-| `build_sbs_mapping.py` | Regenerates `sbs_label_mapping.json` from YAML + xlsx (+ `EXTRA_ALIASES`, `EXTRA_SCOPE`, `STRICT_SCOPE`, `code_map`) | Yes (CLI) |
+| `build_sbs_mapping.py` | Regenerates `sbs_label_mapping.json` from YAML + xlsx (+ `EXTRA_ALIASES`, `DROP_ALIASES`, `EXTRA_SCOPE`, `STRICT_SCOPE`, `INCOME_TIER_SERASA`, `code_map`) | Yes (CLI) |
 | `anchors_lib.py` | **Shared** matching/parsing/geometry — single source of truth | No (library) |
 | `diagnose_pages.py` | Read-only Stage-2 diagnostics | Yes (run from project dir) |
 | `harness/run.py`, `harness/hcore.py` | **Regression harness** on the 22 reciTAL PDFs (scoreboard, diff) | Yes (`python3.13 -E -P`) |
@@ -350,7 +350,8 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     Moreno COGS = biological-assets change + cost of sales, PROVEN by gross profit (500.441). A block
     nobody printed is 0 when the identity leaves nothing for it (`zero_by_identity`). Identity tolerance
     is ABSOLUTE (± 1 per term): a relative one let two different equity totals both «fit».
-    Corpus (22 PDFs): 168 identity checks pass, 0 fail (172 with the words layer).
+    Corpus (22 PDFs): 175 identity checks pass, 0 fail (179 with the words layer) — 2026-12-07; it was 168 / 172
+    before the cross-period cash check (#34c) and the Nissan pre-tax line (#35g).
     Since the audit 2026-11-04: (a) **hierarchy** — a summed field never adds a line to its own
     component: a CVM code descendant (ZAMP 1.01.02 + 1.01.02.01.03, WEG 1.01.01 + 1.01.01.0x, Unipar /
     Eztec / Copasa 2.01.04 + 2.01.04.01), or, without codes, a line inside a contiguous block (≥ 2
@@ -580,11 +581,19 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
       - «Mútuos com partes relacionadas» is **not** a loan — related parties stay out of
         `short/longTermLiabilitiesAmount`, even with the word «mútuos» (only «mútuos / empréstimos de sócios»
         are, P11a);
-      - **leases are not loans** («Passivo(s) de arrendamento», IFRS 16). ⚠️ Still to do: the mapping keeps the
-        old SHORT/LONG_TERM_DEBT lease aliases with a qualifier («passivo de arrendamento circulante»,
-        «arrendamentos a pagar curto prazo», …, from `labels_OLD.yaml`) → a caption printed with «circulante»
-        is still labelled a loan; remove them (`build_sbs_mapping.py`, rebuild, measure);
+      - **leases are not loans** («Passivo(s) de arrendamento», IFRS 16). Done 2026-12-07: the old
+        SHORT/LONG_TERM_DEBT lease aliases with a qualifier («passivo de arrendamento circulante», «arrendamentos a
+        pagar curto prazo», …, `labels_OLD.yaml`) are removed by `build_sbs_mapping.DROP_ALIASES` (#35g);
       - «Fornecedores - risco sacado» stays in `tradeCreditorsAmount` (as the mapping has it).
+    - **User decisions 2026-12-07** (AskUserQuestion after the 6051 series, #35g — do not «fix» them back):
+      - **right of use is NOT a fixed / intangible asset** (Q1, COBASI): `fixedAssetsAmount` = the CVM line minus
+        its «Direito de Uso …» sub-line (1.02.03 − 1.02.03.02), the same for an intangible (1.02.04) parent; a
+        DFP's separate «Direito de uso» line carries no field;
+      - **all three IFRS 9 categories** of «Aplicações financeiras avaliadas a valor justo através do resultado /
+        através de outros resultados abrangentes / ao custo amortizado» are securities (I1, ITR_15): current →
+        `cashAndSecuritiesAmount`, non-current → `financialAssetsAmount`;
+      - **pre-tax profit from the cash flow** when the DRE prints no pre-tax line, ONLY if proven: post-tax (DRE)
+        = the cash flow's pre-tax line ± tax (DRE; none printed → 0) (Nissan).
 
 33. **Column period from the printed header — Stage-1 step 2c''** (`words_recovery.apply_header_periods`,
     right after the zones; OCR words layer; 2026-11-12, audit of agent 6051, `_audit/6051_YEAR_TAGS_ROOT_CAUSE.md`).
@@ -665,6 +674,72 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
       Effect: only false «SBS field chosen / not resolved» notes disappear (ITR 1.01.02 / 1.01.01.02 /
       1.01.02.01.03, DFC «Aplicações financeiras» / «Títulos e valores mobiliários»), no label changes.
 
+35. **Session 2026-12-07 — the open findings of the 6051 audit series, closed** (journal `_audit/6051_TEST_LOG.md`;
+    each fix measured alone on 22 corpus PDFs + 20 audit documents, both modes, before / after; measurement
+    scripts `_temp/session_2026-12-07/`). Do not undo:
+    - (a) **Serasa: the DRE tail on the next page** (Serasa_25, F1–F3). The template prints three lines after
+      «RESULT EXERCICIO» (DIVIDENDOS · RESULTADO LIQUIDO · GIR DA ATIVIDADE (EBITDA)); here they stood at the top
+      of p3, above the «Necessidade de capital de giro» analysis, and 6051 lost their names:
+      - F1 routing (`_statement_for_orphan`, Stage-1 step 2b, and the words line recovery): on a SERASA report an
+        orphan with no named row above it and the first named row > `ORPHAN_CONTINUATION_GAP_PITCHES` (10) lower
+        continues the statement of the previous page's last named row — unless that row closes the DRE
+        (`SERASA_DRE_CLOSING`). ⚠️ Measured as a general rule it re-tagged ~200 note / analysis rows of 12
+        documents without any export effect and was WRONG where the DRE had closed (serasa2 p5: the «Evolução do
+        imobilizado» analysis after the EBITDA line) → Serasa only;
+      - F2 (`words_recovery._borrow_columns_top_block`): the top block of a page that continues the previous
+        page's statement borrows that page's columns, valid only inside the block (`y_lo..y_hi`), when every
+        figure of the block stands in a column of the previous page with its own period — the whole-page rule
+        (`_borrow_columns`) refuses there (a table of another layout below). Single-panel pages. Serasa_25 N-1
+        of the tail 0 / 18.522 / -2.463 restored; elsewhere only note pages, checked (WEG p37 «WEG (UK) Ltd.» on
+        the image, ALUBAR p30 Controladora 2025 393.530 by its header);
+      - F3 (`_serasa_dre_block_end`, step 4c): no closing line found (names lost, words-free) → the zone ends
+        after the last NAMED row of the first contiguous run of income rows + at most `SERASA_TAIL_ROWS` (3)
+        adjacent unnamed rows — never an open end (6 analysis rows reached the balance sheet unflagged). «The
+        last income row of the document» would not do: serasa2's analysis carries INCOME_* tags too.
+      Effect: Serasa_25 `ebitdaAmount` 8.953 / -2.463 and `dividendAmount` 0 / 0 (were empty), = the auditor.
+    - (b) **G2 — unnamed subtotal without its N figure** (`sbs_labeler._lost_n`): a row with no AMOUNT_N at all
+      (lost by the extraction, or a dash) runs the same subtotal arithmetic on AMOUNT_N-1, with a subtotal tree
+      built on the N-1 figures (`_subtotal_tree(rows, "AMOUNT_N-1")`); the reason says «(on AMOUNT_N-1 …)».
+      GUABI 6051 words-free: ST 168.222, LT 18.092, equity 156.588, total liabilities 186.314 N-1 (= auditor).
+    - (c) **F4 — Stage-3 order check** (`_stage_struct_validate`): on SERASA the template's tiers stand
+      (`INCOME_TIER_SERASA` in `build_sbs_mapping.py` → `income_tier_serasa`: other operating income = the EBIT
+      tier, EBITDA printed last) — 53 false «income tier order anomaly» notes gone; and the stage now runs LAST
+      in PASS 2 (after the Serasa second-net-income withdrawal and dedup; duplicates skipped): DIVIDENDOS ↔
+      RESULTADO LIQUIDO and Alvorada's turnover (next to a duplicate net income printed at the top) lost false
+      notes. It only sets needs_review — no later stage reads it.
+    - (d) **EBIT across pages** (`_stage_ebit_before_financial`): the «financial result printed» flag runs over
+      the income bucket in print order ACROSS pages and is reset by the top lines of the next statement
+      (`_DRE_TOP_FIELDS`: turnover / COGS / gross profit). Serasa 3029806: «RESULT OPERACIONAL» p4 after «RESULT
+      FINANCEIRO» p3 lost its EBIT label. ⚠️ **Alvorada (golden)**: «(=) RESULTADO OPERACIONAL» p5 8.091.709,17 =
+      27.809.374,25 − 17.242.509,55 − 3.021.108,91 (net financial result, p4) + 251.608,29 + 294.345,09 includes
+      the financial result → not EBIT by the user rule; `operatingProfitAmount` is now EMPTY with review (#20e).
+      The old per-page flag was also never reset inside a page (two DREs on one page).
+    - (e) **G4 — Stage 2** (`anchors.yaml`, `classify_statements._closes_page`): «Resultado (líquido) do
+      exercício / do período» are net-income anchors (GUABI p2 NOTE → PRIMARY:INCOME); layer 3c counts the closing
+      anchor as closing the page only when it is printed BELOW the topmost other required anchor of the family.
+      ⚠️ Without that guard Alvorada p4 (a «RESULTADO DO EXERCICIO» repeated at the very top, above the revenue)
+      «closed» on p4, p5 fell to NOTE, the page-kind split defeated the duplicate merge and the net income
+      showed twice in the Excel.
+    - (f) **I2 — cash-flow working capital** (`_stage_working_capital_changes`, before the scope gate): a CVM
+      6.01.02.* line («Variações nos Ativos e Passivos», enabled only when the 6.01.02 line itself is printed as
+      «Variações…») takes no SBS field (`sbs_blocked_reason = working_capital_change`); `totalRemunWagesAmount`
+      joins `STRICT_SCOPE` (the cash-flow / balance «Salários e encargos» is a change of / a payable, never the
+      expense). Unipar 6.01.02.06 / .08, ZAMP 6.01.02.07, MBP p10 / p14 lost false labels; sbs_fields unchanged.
+    - (g) **User decisions 2026-12-07** (§ #32): leases are not loans — the 8 qualified lease aliases of
+      `labels_OLD.yaml` are removed by `build_sbs_mapping.DROP_ALIASES` (the build stops if an entry matches no
+      alias; no such caption in the data: 0 changes, all 209 lease liability rows unlabelled); right of use is
+      excluded from `fixedAssetsAmount` / `intangibleAssetsAmount` (`sbs_fields._without_right_of_use`: a coded
+      candidate minus its «direito(s) de uso» sub-lines, method `single_minus_right_of_use`, the subtracted lines
+      in the note — WEG −830.084, Unipar −10.339, COBASI −722.601, ZAMP intangibles −741.406; DFPs unchanged:
+      their right-of-use line carries no field); all three IFRS 9 categories of «Aplicações financeiras
+      avaliadas …» are securities (twin group; Unipar 1.02.01.03 4.078 → financial assets 171.448, Copasa
+      84.832 / 75.185); the pre-tax line printed only in the cash flow is taken when post-tax = pre-tax ± tax
+      proves it (`_PRETAX_CAPTION`, method `cash_flow+identity`; Nissan (875.395) / 37.683 — and the tax is
+      then 0 by `zero_by_identity`, as for MBP).
+    - (h) `sign_proof._equations` walks the codes SORTED: the recorded `proof` no longer follows the
+      per-process string hash (WEG 6.01.02 alternated «6.01 = Σ…» / «6.01.02 = Σ…» under different seeds;
+      values never changed). Checked: full outputs of 92 runs identical old vs new.
+
 ## Stage-2 layers (in `classify_statements.py`)
 
 1. **Negative filter** — no amounts / too sparse → JUNK.
@@ -683,7 +758,9 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     (2026-11) restored the DRE + DFC of Nissan / 1Q26 / Grupo Moreno, which the Excel had dropped.
 3c. **Multi-page continuation** — the page after a primary INCOME/CASH_FLOW page whose closing anchor
     (net income / financing total) is NOT on it, mostly the same family's rows, same columns, no other
-    family's anchor → flagged primary. Keeps the 2nd page of a 2-page DRE/DFC in the Excel.
+    family's anchor → flagged primary. Keeps the 2nd page of a 2-page DRE/DFC in the Excel. Since
+    2026-12-07 (`_closes_page`, #35e) a closing anchor counts only when printed BELOW the topmost other
+    required anchor of the family on that page (Alvorada p4: a net income repeated above the revenue).
 4. **Validator** — accounting identity (balance: ativo == passivo+PL) raises/flags confidence.
 
 ## Stage-3 SBS labelling (in `sbs_labeler.py`)
@@ -692,8 +769,9 @@ A pipeline of small stages (two passes). Adds `sbs_label` (+ `sbs_scope`, `sbs_m
 `sbs_match_source`, `sbs_match_score`, `sbs_blocked_reason`, `sbs_duplicate_of`) to each row.
 PASS 1 per bucket: sections (code → markers → arithmetic) → (0a) **code-match** → (0) match → (1) twin/section →
 (2) empty-label → (S3) tax lines → `sbs_section` kept.
-PASS 2 document-level: (3) scope-gate → capex asset lines → EBIT-before-financial → (4) struct-validate →
-(SERASA) net-income → (5c/5d) liability totals → (5) dedup → `sbs_duplicate_of` remapped to the full list.
+PASS 2 document-level: working-capital lines (CVM 6.01.02.*, #35f) → (3) scope-gate → capex asset lines →
+EBIT-before-financial → (SERASA) net-income → (5c/5d) liability totals → (5) dedup → (4) struct-validate (LAST
+since 2026-12-07, #35c) → `sbs_duplicate_of` remapped to the full list.
 Step-by-step table: `docs/Pipeline_Overview.md` §3.5. ⚠️ Liability names follow the user mapping (#21):
 "ST / LT" below = the section TOTALS `financialLiabilitiesShortTerm` / `financialLiabilitiesLongTerm`.
 
@@ -732,11 +810,13 @@ Step-by-step table: `docs/Pipeline_Overview.md` §3.5. ⚠️ Liability names fo
    tie-breaker, never a filter" rule. **Double-home whitelist** (`allowed_statements` len 2): `depreciationAmount`,
    `dividendAmount`, `posttaxProfitAmount`, `incomeTaxExpenseRefundAmount` — these legitimately live in two
    statements, never blocked. ⚠️ **Strict scope** (`STRICT_SCOPE` in `build_sbs_mapping.py` → `strict_scope`
-   in the mapping, since 2026-11-05: `provisions`; since 2026-11-12 also `depreciationAmount`): such a field is
+   in the mapping, since 2026-11-05: `provisions`; since 2026-11-12 also `depreciationAmount`; since 2026-12-07
+   also `totalRemunWagesAmount`): such a field is
    ALWAYS blocked outside its statements, no `cross_scope` recovery — the cash flow repeats the balance caption
    as a flow, never the balance figure (#32); a balance «(-) Amortização de intangível» /
    «DEPRECIAÇÃO/AMORTIZAÇÃO» is the ACCUMULATED contra-asset, never the period's D&A (Alvorada p2, Benoit p1 —
-   they were kept as cross-scope `depreciationAmount` with review; `sbs_fields` never used them).
+   they were kept as cross-scope `depreciationAmount` with review; `sbs_fields` never used them); a cash-flow /
+   balance «Salários e encargos sociais» is the change of / the payable, never the personnel expense (#35f).
 3. **`sbs_scope` flag.** `in_scope` = field's home statement == row's bucket; `cross_scope` = a recovered
    out-of-scope match (kept because it had no in-home copy).
 4b. **Struct-validate (Stage 4, точка 5) — FLAG-ONLY, never strips a label.** Income TIER order
@@ -744,6 +824,8 @@ Step-by-step table: `docs/Pipeline_Overview.md` §3.5. ⚠️ Liability names fo
    trips — a *later* tier above an earlier one, e.g. net income above turnover, flags) + balance asset/liability
    side check (`home_section`). ⚠️ Order anomalies are usually OCR row-shuffle, so flag (`needs_review`), never
    block. Raw `canonical_ordinal` is a schema enum that orders siblings arbitrarily → use TIERS, not the bare #.
+   Since 2026-12-07 (#35c): the stage runs LAST in PASS 2 (on the final labels, duplicates skipped) and a SERASA
+   report uses the template's tiers (`income_tier_serasa`: OUT REC OPER = the EBIT tier, EBITDA printed last).
 4c. **Dedup (Stage 5, точка 6) — TWO complementary keys, both within ONE bucket, both on the full
    `(account_type, period, value)` amount signature.** Tag `sbs_duplicate_of`; export (`row_passes`) drops it.
    ⚠️ `account_type` MUST be in the amount key — Individual(Controladora) vs Consolidado rows share name+value
@@ -892,12 +974,15 @@ S2. **Empty-label subtotals (`label_null`, Stage 2).** Rows whose name the OCR d
    checked against the page's subtotal tree — see sensitive detail #18. An unnamed row repeating the
    named line just above is the subtotal of a ONE-LINE block when the tree's grand total sums it
    (DUTRA p1 «Permanente» 7.179: 198.132 = 167.392 + 23.561 + 7.179) — the OCR-duplicate guard yields.
+   Since 2026-12-07 (#35b): a row with NO AMOUNT_N figure (lost by the extraction, or a dash) runs the same
+   arithmetic on AMOUNT_N-1, with the subtotal tree of the N-1 figures (`_lost_n`).
 
 S4. **PASS-2 positional rules (audit 2026-11-04, #29)** — `_stage_capex_asset_lines` (a bare «Imobilizado» /
    «Intangível» outflow in the investing section = CAPEX, `investing_asset_line`) and
-   `_stage_ebit_before_financial` (an operating-profit label after the financial result on the same page is
+   `_stage_ebit_before_financial` (an operating-profit label after the financial result is
    withdrawn, `sbs_blocked_reason=after_financial_result` + review — user rule: EBIT is BEFORE the financial
-   result). Both run right after the scope-gate.
+   result; since 2026-12-07 the flag crosses pages and is reset by the next statement's top lines, #35d). Both
+   run right after the scope-gate.
 
 S3. **Income-tax components** (`_stage_tax_components`, widened 2026-11-04 — #29a: EVERY line with figures and a
    tax word between pre-tax and post-tax is a tax line, not only bare «Corrente(s)/Diferido(s)»): between the pre-tax line and net income, a bare
@@ -997,12 +1082,12 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   CP / LP printed «–»). A figure-less line cannot be told safely from a heading, and a false 0 is worse
   than an empty field. Where an identity proves a block empty, `sbs_fields` already gives 0
   (`zero_by_identity`, #20).
-- **The `proof` text of a sign / dash repair can differ between runs** (found 2026-11-12, not fixed):
-  `sign_proof._equations` walks a `set` of codes, so the equation order follows Python's per-process
-  string hash; when two equations prove the same flip, the one recorded in `proof` varies (WEG 6.01.02:
-  «6.01 = Σ 6.01.xx» / «6.01.02 = Σ 6.01.02.xx»). The value and `sign_corrected` are the same; in
-  principle the order could also pick a different flip. Fix: iterate `sorted(codes)`; may change the
-  proof texts of the goldens (Eztec) → show the diff first.
+- ~~The `proof` text of a sign / dash repair can differ between runs~~ — fixed 2026-12-07 (#35h): the codes are
+  walked sorted; no golden changed.
+- **Serasa-only continuation rule (#35a, F1)** — a general «an orphan at the top of a page continues the
+  previous page's statement» was measured and NOT shipped: it re-tagged ~200 note rows of 12 documents without
+  export effect and was wrong after a statement that had closed. Other templates have no reliable «closed»
+  signal; revisit only with a case that matters for the export.
 - **Agent 6051 outside the header zones — measured 2026-11-12 (5 documents), covered by step 2c'' (#33).**
   6051 errs only in tables of 4 figure columns (the inner columns); on the zone-less pages of the series
   (TWO_COL, ITR, SERASA) its tags were all right (602 / 602). With the words layer (production) step 2c''
