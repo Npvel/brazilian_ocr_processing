@@ -775,6 +775,7 @@ symptom comes back, the rule named in the Fix column is the place to look (step 
 | `pretaxProfitAmount` filled although the DRE prints no pre-tax line (method `cash_flow+identity`), tax 0 | The DRE goes straight to the net result; the cash flow starts from the pre-tax profit | By design (user decision 2026-12-07): taken only where post-tax = that line ± tax holds (Nissan). Not proven → the field stays empty. |
 | Serasa: `ebitdaAmount` / `dividendAmount` empty, DIVIDENDOS / EBITDA on the balance sheet, analysis rows in the balance | The DRE tail printed at the top of the next page without names (6051) | Fixed 2026-12-07 (CLAUDE.md #35a): the orphans continue the open DRE, the words borrow its columns for the block, the zone closes without the names. |
 | A CVM 6.01.02.* cash-flow line («Salários…», «Imposto de renda…») without the SBS field it had | Changes of balance items (working capital) | By design since 2026-12-07 (#35f): `working_capital_change`; the personnel / tax fields come from the DRE. |
+| A CVM form: the Excel AMOUNT_N-1 header reads «N-1 NOT CONFIRMED» / «(N-1 not confirmed)», N-1 fields red on an annual DFP form | Nothing proves the year of the N-1 column: no printed header read (words layer missing) and no cash link (CLAUDE.md #36) | Run with the words layer: the printed header confirms it on CVM forms. Annual DFP forms are the risk (three year columns — the extraction may take the third); check the N-1 figures against the page before using them. Interim ITR forms: reported only. |
 
 ### 12.5 Development and the harness
 

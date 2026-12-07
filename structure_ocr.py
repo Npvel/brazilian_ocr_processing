@@ -1288,6 +1288,7 @@ def resolve_extra_period_column(rows, report):
                         a.setdefault("period_src", a["period"])
                         a["period"] = period
                         a.pop("period_header", None)     # the balance proof, not a header text, decided it
+                        a.pop("period_proof", None)
                         report["only_amount"]["extra_column_period_set"] += 1
             report["only_amount"]["extra_column_resolved"] += 1
             break
@@ -1820,6 +1821,10 @@ def assign_account_types(row, headers, report, zones=None):
             col["period_src"] = c["period_src"]
             if c.get("period_header"):
                 col["period_header"] = c["period_header"]
+        if c.get("period_proof"):
+            # the printed column header proves the period, agreeing with the tag or not (step 2c'', OCR words) —
+            # read by the N-1 check of CVM forms (sbs_fields, 2026-12-07)
+            col["period_proof"] = c["period_proof"]
         if zone[i] is not None and c.get("src") != "ocr_words" and prior[i][0] != acc_type:
             # the header zone overrode the perspective of the pair rule (kept for traceability)
             col["account_type_corrected"] = True

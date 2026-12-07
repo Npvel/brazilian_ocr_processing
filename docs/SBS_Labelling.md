@@ -715,6 +715,9 @@ Each change was measured alone on the 22 corpus PDFs and the 20 audit documents,
 - Pre-tax profit from the cash flow (Nissan): when the DRE prints no pre-tax line, the cash flow's ONE pre-tax
   line is offered and kept only where post-tax = pre-tax ± tax holds with the DRE's figures (`cash_flow+identity`);
   with no tax line in the DRE the tax becomes 0 by `zero_by_identity` (as MBP).
+- N-1 year check of CVM forms (`_n1_check` → `sbs_fields["n1_check"]`, CLAUDE.md #36): per statement confirmed /
+  wrong / doubtful — by the printed header (`period_proof` on every exported N-1 cell) or the cash links; the
+  annual DFP form flags every N-1 value of a wrong / doubtful statement, the interim ITR form only reports.
 
 ## 7. Row Fields Produced
 

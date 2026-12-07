@@ -195,7 +195,7 @@ class _Page:
                 if any(_cols_match(cc, h) for cc in cols if "y_lo" not in cc):
                     continue
                 cols.append({"lo": h["lo"], "hi": h["hi"], "period": h["period"], "small": h["small"],
-                             "header": True, "y_lo": h["y_lo"], "y_hi": h["y_hi"]})
+                             "header": True, "y_lo": h["y_lo"], "y_hi": h["y_hi"], "text": h.get("text")})
             cols.sort(key=lambda c: c["lo"])
         return grid
 
@@ -484,6 +484,9 @@ def recover(rows, words, report, S, number_format="BR", zones=None, header_cols=
                 continue
             lost.append({"value": w, "period": column["period"], "loc": dict(b), "src": "ocr_words",
                          "_panel": pa, "_col": col})
+            if column.get("header") and column.get("text"):
+                # a column step 2c'' found under its printed header item: that header proves the period
+                lost[-1]["period_proof"] = column["text"]
 
         # 2) CELL: the figure's visual line carries a row of its panel -> into that row
         orphans = []
@@ -853,6 +856,10 @@ def apply_header_periods(rows, words, metadata, report, S):
                             if period == "AMOUNT_N-2":
                                 c["header_period_older_set"] += 1
                         a["period"] = period
+                        # the printed header PROVES the period — kept whether it agreed with the tag or not
+                        # (2026-12-07: the N-1 check of CVM forms reads it; before, an agreeing header left no trace)
+                        a["period_proof"] = text
+                        c["header_period_proven"] += 1
                         if period != provider:
                             a["period_src"] = provider
                             a["period_header"] = text

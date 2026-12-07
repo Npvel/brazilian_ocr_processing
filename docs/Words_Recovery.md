@@ -118,7 +118,11 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
      never changed.
    - **Counters:** `header_period_lines`, `header_period_columns`, `header_period_older_columns`,
      `header_period_set`, `header_period_older_set`, `header_columns_for_words`, `header_zone_agree`,
-     `header_zone_conflict`.
+     `header_zone_conflict`, `header_period_proven`.
+   - **Proof kept** (since 2026-12-07): every figure of an accepted header column carries `period_proof` = the
+     header text, whether the header agreed with the provider tag or corrected it (before, an agreeing header left
+     no trace); a words cell recovered in a header column (#34b) carries its header too. The N-1 year check of CVM
+     forms (`sbs_fields`, CLAUDE.md #36) counts an N-1 column as confirmed when every exported N-1 cell has it.
 
 ### Guards (each counted in `report["words"]`)
 

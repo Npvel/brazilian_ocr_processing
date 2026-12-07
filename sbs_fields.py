@@ -40,8 +40,8 @@ import re
 from collections import defaultdict
 from itertools import combinations, product
 
-from selection import (consolidado_filter, form_pages, passing_rows, pick_amounts, resolve_doc_type, row_passes,
-                       is_small_span)
+from selection import (consolidado_filter, form_pages, passing_rows, pick_amounts, pick_cells, resolve_doc_type,
+                       row_passes, is_small_span)
 
 GROUPS = ["BALANCE_ASSETS_LST", "BALANCE_LIABILITIES_LST", "INCOME_STATEMENT_LST", "CASH_FLOW_LST"]
 PERIODS = ("AMOUNT_N", "AMOUNT_N-1")
@@ -540,6 +540,106 @@ def period_link_failed(sbs):
     return any(c.get("identity") == PERIOD_LINK and not c.get("ok") for c in (sbs or {}).get("checks", []))
 
 
+# --------------------------------------------------------------------------- N-1 check of CVM forms
+# CVM forms (documents carrying account codes): AMOUNT_N is reliable on every form, AMOUNT_N-1 is NOT on the annual
+# DFP form, which prints three year columns (Último | Penúltimo | Antepenúltimo Exercício): agent 6051 took the 1st and
+# the 3rd (COBASI: the whole N-1 = 2022). Risk accepted by the user 2026-12-07 (no reciTAL ticket) — we check it
+# ourselves (CLAUDE.md #36). The year of each statement's N-1 column is CONFIRMED, WRONG or DOUBTFUL by:
+#   1. the printed column header (OCR words, step 2c''): every exported N-1 cell carries `period_proof`;
+#   2. cross-period cash: the cash flow's 6.05.01 N = 6.05.02 N-1 (annual: the start of N is the end of N-1) — a
+#      failure proves another year; the balance's 1.01.01 N-1 = the cash flow's 6.05.01 N confirms the balance (only
+#      confirms: the two cash definitions may differ — Eztec 71.381 / 69.477 with a right column);
+#   3. same-period links carry the cash flow's status: the DRE when the cash flow's 6.01.01.01 N-1 (its starting
+#      profit) = the DRE's 3.07 N-1 (caption «… antes …») or 3.11 N-1 (net) — 14 / 14 runs of the 7 CVM documents;
+#      the balance (annual) when 1.01.01 N-1 = 6.05.02 N-1.
+# Review on the annual DFP form only (user decision 2026-12-07): every N-1 value of a statement whose N-1 is wrong or
+# doubtful. Quarterly ITR forms: the status is reported, never flagged (no N-1 error was ever seen there).
+N1_SHEETS = {"balance": ("BALANCE_ASSETS_LST", "BALANCE_LIABILITIES_LST"), "income": ("INCOME_STATEMENT_LST",),
+             "cash_flow": ("CASH_FLOW_LST",)}
+N1_GROUP_SHEET = {g: s for s, gs in N1_SHEETS.items() for g in gs}
+
+
+def _n1_check(output, dt, cons):
+    """{"form", "annual", "statements": {sheet: {"status", "evidence"}}} for a CVM form, else None."""
+    statements = output.get("statements", {})
+    rows = {g: list(passing_rows(statements, dt, g, cons)) for g in GROUPS}
+    if not any(r.get("code") for g in GROUPS for r, _, _ in rows[g]):
+        return None
+    annual = ((output.get("metadata") or {}).get("DURATION") or {}).get("normalized_months") == 12
+
+    def val(g, code, period):
+        for r, nm1, n in rows[g]:
+            if r.get("code") == code:
+                return n if period == "AMOUNT_N" else nm1
+        return None
+
+    def caption(g, code):
+        return next((_norm(r.get("label")) for r, _, _ in rows[g] if r.get("code") == code), "")
+
+    def header(sheet):
+        proven = total = 0
+        for g in N1_SHEETS[sheet]:
+            for r, nm1, _ in rows[g]:
+                if nm1 is None or r.get("sbs_derived"):
+                    continue
+                cell = pick_cells(r.get("columns", []), dt, cons)[0]
+                if cell is not None:
+                    total += 1
+                    proven += bool(cell.get("period_proof"))
+        return proven, total
+
+    def same(a, b):
+        return None if a is None or b is None else _close(a, b, 1)
+
+    def br(x):
+        return f"{x:,.0f}".replace(",", ".")
+
+    cf_g, inc_g = "CASH_FLOW_LST", "INCOME_STATEMENT_LST"
+    open_n, close_n1 = val(cf_g, "6.05.01", "AMOUNT_N"), val(cf_g, "6.05.02", "AMOUNT_N-1")
+    cash_n1 = val("BALANCE_ASSETS_LST", "1.01.01", "AMOUNT_N-1")
+    dre_code = "3.07" if "antes" in caption(cf_g, "6.01.01.01") else "3.11"
+    start_n1, dre_n1 = val(cf_g, "6.01.01.01", "AMOUNT_N-1"), val(inc_g, dre_code, "AMOUNT_N-1")
+    res = {}
+    for sheet in ("cash_flow", "income", "balance"):
+        proven, total = header(sheet)
+        if not total:
+            continue
+        if proven == total:
+            res[sheet] = {"status": "confirmed", "evidence": f"printed column header ({proven}/{total} N-1 cells)"}
+            continue
+        cf = res.get("cash_flow")
+        if sheet == "cash_flow":
+            link = same(open_n, close_n1) if annual else None
+            if link is True:
+                status, ev = "confirmed", f"cash at the start of N = cash at the end of N-1 (6.05.01 / 6.05.02: {br(open_n)})"
+            elif link is False:
+                status, ev = "wrong", (f"cash at the start of N {br(open_n)} ≠ cash at the end of N-1 {br(close_n1)} "
+                                       f"(6.05.01 / 6.05.02): the N-1 column is another year")
+            else:
+                status, ev = "doubtful", ("no proof: no printed header, the cash lines 6.05.01 / 6.05.02 not printed"
+                                          if annual else "no proof: no printed header (an interim cash flow has no "
+                                                         "cross-period link)")
+        elif sheet == "income":
+            if cf and same(start_n1, dre_n1) is True:
+                status, ev = cf["status"], (f"the cash flow's period (6.01.01.01 N-1 = {dre_code} N-1: {br(dre_n1)}) — "
+                                            + cf["evidence"])
+            else:
+                status, ev = "doubtful", "no proof: no printed header, no same-period link to the cash flow"
+        else:
+            if same(cash_n1, open_n) is True:
+                status, ev = "confirmed", (f"cash at the end of N-1 = cash at the start of N (1.01.01 N-1 / 6.05.01 N: "
+                                           f"{br(cash_n1)})")
+            elif annual and cf and same(cash_n1, close_n1) is True:
+                status, ev = cf["status"], (f"the cash flow's period (1.01.01 N-1 = 6.05.02 N-1: {br(cash_n1)}) — "
+                                            + cf["evidence"])
+            else:
+                status, ev = "doubtful", "no proof: no printed header; the balance cash N-1 matches no cash line"
+        if proven:
+            ev += f"; printed header on {proven}/{total} N-1 cells only"
+        res[sheet] = {"status": status, "evidence": ev}
+    return {"form": "CVM DFP (annual)" if annual else "CVM ITR (interim)", "annual": annual, "statements": res}
+
+
 def compute(output, mapping_fields):
     """{"perspective", "fields": {field: {...}}, "checks": [...]} for a structured output."""
     cands, cons, fin_order = _candidates(output, mapping_fields or {})
@@ -615,9 +715,27 @@ def compute(output, mapping_fields):
         if review:
             entry["needs_review"] = True
         fields[f] = entry
+    n1 = _n1_check(output, resolve_doc_type(output), cons)
+    if n1 and n1["annual"]:
+        # the annual DFP form: every N-1 value of a statement whose N-1 year is not proven is flagged (user decision
+        # 2026-12-07); a «wrong» the failing cash link already flagged is not repeated
+        link_failed = link is not None and not link["ok"]
+        for f, entry in fields.items():
+            st = n1["statements"].get(N1_GROUP_SHEET.get(entry.get("statement")) or "")
+            if not st or st["status"] == "confirmed" or entry.get("AMOUNT_N-1") is None:
+                continue
+            if st["status"] == "wrong" and link_failed:
+                continue
+            head = "not confirmed" if st["status"] == "doubtful" else "NOT the previous period"
+            entry["needs_review"] = True
+            entry["review_reason"] = "; ".join(x for x in (entry.get("review_reason"),
+                                                            f"AMOUNT_N-1: {head} (CVM DFP form) — {st['evidence']}") if x)
     _ebit_not_printed(output, fields)
-    return {"perspective": "Consolidado" if cons else "all columns", "fields": dict(sorted(fields.items())),
-            "checks": checks}
+    out = {"perspective": "Consolidado" if cons else "all columns", "fields": dict(sorted(fields.items())),
+           "checks": checks}
+    if n1:
+        out["n1_check"] = n1
+    return out
 
 
 def _ebit_not_printed(output, fields):

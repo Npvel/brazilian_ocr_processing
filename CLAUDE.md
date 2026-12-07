@@ -120,7 +120,7 @@ confidential data (git-ignored `*.json`).
 | `structure_ocr.py` | **Entry point** — Stage 1 + Stage 2 + Stage 3; computes `document_type`; header zones (step 2c', #31) | Yes (CLI) |
 | `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); step 2c'' `apply_header_periods`: outside the zones, the period of a column from its printed header (#33); the top block of a page continuing the previous page borrows its columns inside the block (#35a); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
 | `sign_proof.py` | Stage-1 step 5b — lost minus / dash read as «1» repaired ONLY where the CVM code tree or a printed subtotal proves it (`sign_corrected` / `dash_corrected`, `value_raw`, `proof`); the income statement gets the dash test only, never a sign flip (#26); equations in a fixed (sorted) order — deterministic `proof` (#35h); stdlib only | No (library) |
-| `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`); right of use subtracted from fixed / intangible assets, pre-tax from the cash flow when proven (#35g) | No (library) |
+| `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`); right of use subtracted from fixed / intangible assets, pre-tax from the cash flow when proven (#35g); N-1 year check of CVM forms (`n1_check`, #36) | No (library) |
 | `selection.py` | **Shared** — which rows / figures the export shows (`passing_rows`, `pick_cells`, `consolidado_filter`, ITR `form_pages`, `is_per_share`) and why a row is flagged (`review_reason`, the «Review» column); stdlib only, used by Excel, Streamlit, harness, `sbs_fields` | No (library) |
 | `classify_statements.py` | Stage-2 classifier (4 layers + safety-net); layer 3c checks the closing anchor's position (`_closes_page`, #35e) | No (library) |
 | `doc_type.py` | **Shared** — document-type detection + filter policy (single source of truth) | No (library) |
@@ -740,6 +740,28 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
       per-process string hash (WEG 6.01.02 alternated «6.01 = Σ…» / «6.01.02 = Σ…» under different seeds;
       values never changed). Checked: full outputs of 92 runs identical old vs new.
 
+36. **The N-1 year of CVM forms is checked, not assumed** (user decision 2026-12-07; `sbs_fields._n1_check` →
+    `sbs_fields["n1_check"]`). On CVM forms AMOUNT_N is reliable; AMOUNT_N-1 is NOT on the annual DFP form, which
+    prints three year columns (agent 6051 took the 1st and the 3rd — COBASI, #34; no reciTAL ticket: «a rework of the
+    whole model»). Measured layout and links: Known open items «RISK — CVM DFP forms». Per statement (balance /
+    income / cash_flow) the status is:
+    - **confirmed** — every exported N-1 cell carries `period_proof` (the printed column header proved its period:
+      step 2c'' now records an AGREEING header too, and the words cells of a header column carry their header); or
+      the cash flow: 6.05.01 N = 6.05.02 N-1 (annual); the balance: 1.01.01 N-1 = 6.05.01 N; the DRE: its 3.07 (the
+      cash flow's 6.01.01.01 says «antes …») / 3.11 N-1 = 6.01.01.01 N-1 and the cash flow confirmed; the balance
+      (annual): 1.01.01 N-1 = 6.05.02 N-1 and the cash flow confirmed;
+    - **wrong** — annual: 6.05.01 N ≠ 6.05.02 N-1, and a statement tied to that cash flow by a same-period link;
+    - **doubtful** — nothing proves it.
+    Review only on the annual DFP form (user decision 2026-12-07): every N-1 value of a wrong / doubtful statement
+    (`review_reason` «AMOUNT_N-1: not confirmed (CVM DFP form) — …»; a «wrong» the failing cash link #34c already
+    flagged is not repeated). Interim ITR forms: reported, never flagged (no N-1 error was ever seen there). Excel:
+    the AMOUNT_N-1 header of each sheet reads «… — N-1 confirmed» / «NOT the previous period» / «N-1 NOT CONFIRMED»
+    (annual) / «… (N-1 not confirmed)» (interim); sheet `sbs_fields` lists the evidence («N-1 YEAR CHECK»). Measured
+    2026-12-07 on the 7 CVM documents: COBASI words — all three confirmed by the header (50/50, 19/19, 57/57 cells),
+    words-free — all three wrong (already flagged); the 6 ITR — confirmed by the header with words; words-free the
+    balance confirmed by cash on 4 of 6 (Eztec's cash definitions differ, ITR_15 prints no cash lines), the DRE /
+    cash flow doubtful (an interim cash flow has no cross-period link). No new review on the current data.
+
 ## Stage-2 layers (in `classify_statements.py`)
 
 1. **Negative filter** — no amounts / too sparse → JUNK.
@@ -1082,8 +1104,20 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   CP / LP printed «–»). A figure-less line cannot be told safely from a heading, and a false 0 is worse
   than an empty field. Where an identity proves a block empty, `sbs_fields` already gives 0
   (`zero_by_identity`, #20).
-- ~~The `proof` text of a sign / dash repair can differ between runs~~ — fixed 2026-12-07 (#35h): the codes are
-  walked sorted; no golden changed.
+- **RISK — CVM DFP forms (annual, three year columns): AMOUNT_N-1 is not reliable, AMOUNT_N is** (user
+  2026-12-07: no reciTAL ticket — it would mean reworking the model; we mark and check it ourselves). Measured on
+  the 7 CVM-form documents (`_temp/session_2026-12-07/n1_cvm.py`, `n1_links.py`): the ENET layout is fixed —
+  ITR balance / DFC 2 columns (x 0.76 | 0.96), ITR DRE 4 (0.595 | 0.72 | 0.846 | 0.972: quarter / cumulative, N
+  and N-1), DFP every form 3 (0.72 | 0.846 | 0.972 = Último | Penúltimo | Antepenúltimo). N is right on every
+  form (on the balance forms it stands under the extraction's own CLOSING_DATE frame); agent 6051 took the
+  pair 0.72 / 0.972 on the DFP forms (COBASI: N-1 = 2022) — the very pair that is right on an ITR DRE, so the
+  geometry alone cannot tell. What PROVES the year of N-1: (a) the printed header over the column (words, step
+  2c'', read on all 7 documents — since #36 an agreeing header is recorded too, `period_proof`); (b) cross-period cash: DFC
+  6.05.01 N = 6.05.02 N-1 (annual), balance 1.01.01 N-1 = DFC 6.05.01 N (positive-only: Eztec's cash
+  definitions differ, 71.381 / 69.477). Same-period links carry a proven year across statements: DFC
+  6.01.01.01 N-1 = DRE 3.07 N-1 (caption «antes …») or 3.11 N-1 (net) — 14 / 14 runs; balance 1.01.01 N-1 =
+  DFC 6.05.02 N-1 (annual). Implemented 2026-12-07 as the N-1 year check (#36): confirmed / wrong / doubtful per
+  statement; review on the annual DFP form only.
 - **Serasa-only continuation rule (#35a, F1)** — a general «an orphan at the top of a page continues the
   previous page's statement» was measured and NOT shipped: it re-tagged ~200 note rows of 12 documents without
   export effect and was wrong after a statement that had closed. Other templates have no reliable «closed»

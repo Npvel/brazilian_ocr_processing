@@ -208,7 +208,11 @@ disturbing that well-defined 4-column logic.
   annual documents only — `sbs_fields.period_link_failed`), the exported N-1 column is proven to be another
   period, so the AMOUNT_N-1 header of the three statement sheets reads «NOT the previous period — see
   sbs_fields checks» instead of a date the metadata would suggest (COBASI words-free: the 2022 column of the
-  three-year CVM DFP forms under «31/12/2023»).
+  three-year CVM DFP forms under «31/12/2023»). Since 2026-12-07 a CVM form (account codes) shows the N-1 year
+  status of each sheet (`sbs_fields["n1_check"]`, CLAUDE.md #36): «31/12/2023 — N-1 confirmed», «NOT the previous
+  period — see sbs_fields», «N-1 NOT CONFIRMED — see sbs_fields» (annual DFP form: its N-1 values are flagged) or
+  «31/12/2024 (N-1 not confirmed)» (interim ITR form: reported, not flagged); sheet `sbs_fields` lists the evidence
+  per statement in a section «N-1 YEAR CHECK» (✓ / ✗ / ?).
 - **Rows flagged for review** (since 2026-11-05, audit Cibra m4): a row carrying `needs_review` is filled
   light red (`REVIEW_FILL` `#FDECEA`) on the balance / income / cash_flow sheets and its reason is written
   in words in the 7th column «Review» (`selection.review_reason`, shared with Streamlit): a failing

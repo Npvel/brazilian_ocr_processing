@@ -579,7 +579,45 @@ def build_sbs_fields_sheet(ws, sf, doc_type):
             note = c.get("note") or ""
         ws.cell(r, 5, note).font = CELL_FONT
         r += 1
+    # the year of the N-1 column per statement of a CVM form (sbs_fields n1_check, 2026-12-07)
+    n1 = (sf or {}).get("n1_check")
+    if n1 and n1.get("statements"):
+        r += 1
+        _write_section_divider(ws, r, f"N-1 YEAR CHECK  ·  {n1.get('form')}", ncols)
+        r += 1
+        for sheet in ("balance", "income", "cash_flow"):
+            st = n1["statements"].get(sheet)
+            if not st:
+                continue
+            mark = {"confirmed": "✓  ", "wrong": "✗  ", "doubtful": "?  "}.get(st["status"], "")
+            cell = ws.cell(r, 1, f"{mark}{sheet}: N-1 {st['status']}")
+            cell.font = Font(name="Arial", size=10, bold=st["status"] != "confirmed",
+                             color=N1_STATUS_COLOR.get(st["status"], "000000"))
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
+            ws.cell(r, 5, st["evidence"]).font = CELL_FONT
+            ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=ncols)
+            r += 1
     return len(fields)
+
+
+N1_STATUS_COLOR = {"confirmed": "1A7F37", "wrong": "B42318", "doubtful": "B54708"}
+
+
+def n1_header_labels(labels, n1_check, sheet):
+    """The AMOUNT_N-1 header of a statement sheet of a CVM form carries the status of its N-1 year (sbs_fields
+    `n1_check`, 2026-12-07): «… — N-1 confirmed», «NOT the previous period», «N-1 NOT CONFIRMED» (annual DFP form —
+    its N-1 values carry a review) or «… (N-1 not confirmed)» (interim ITR form — reported, not flagged)."""
+    st = ((n1_check or {}).get("statements") or {}).get(sheet)
+    if not st:
+        return labels
+    base = labels[0] or "AMOUNT_N-1"
+    if st["status"] == "confirmed":
+        return (f"{base} — N-1 confirmed", labels[1])
+    if st["status"] == "wrong":
+        return ("NOT the previous period — see sbs_fields", labels[1])
+    if n1_check.get("annual"):
+        return ("N-1 NOT CONFIRMED — see sbs_fields", labels[1])
+    return (f"{base} (N-1 not confirmed)", labels[1])
 
 
 def build_workbook(output):
@@ -602,10 +640,11 @@ def build_workbook(output):
         n1_unproven = period_link_failed(sbs_fields_of(output))
     except Exception:  # pragma: no cover
         n1_unproven = False
+    n1_check = (sbs_fields_of(output) or {}).get("n1_check") or {}
     for sheet_name, title, groups in STATEMENT_SHEETS:
         ws = wb.create_sheet(sheet_name)
         subtitle = f"{title}   —   document type: {doc_type}"
-        labels = period_labels(metadata, doc_type, sheet_name)
+        labels = n1_header_labels(period_labels(metadata, doc_type, sheet_name), n1_check, sheet_name)
         if n1_unproven:
             labels = ("NOT the previous period — see sbs_fields checks", labels[1])
         counts[sheet_name] = build_statement_sheet(
