@@ -1173,7 +1173,11 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   provider / serasa1 / serasa2 — false order notes gone; Alvorada — `operatingProfitAmount` 8.091.709,17 → empty
   with review (#35d), the turnover's false note gone, p4 complete DRE anchors (#35e); RECONTEC / Eztec — JSON of
   note rows only; Raízen / complicated unchanged. 6 Excel re-exported (provider, Alvorada, serasa1 / serasa2 and
-  the two `serasa_report_*.xlsx`). `harness/run.py goldens` = 8 in sync.
+  the two `serasa_report_*.xlsx`). `harness/run.py goldens` = 8 in sync. Again 2026-12-07 after #36, with the
+  user's approval (diff shown): only the ITR golden (Eztec, words-free interim form) — `sbs_fields.n1_check` added
+  (balance / DRE / cash flow «doubtful»), its Excel N-1 headers «… (N-1 not confirmed)» + the section «N-1 YEAR
+  CHECK»; the other 15 JSON byte-identical, the other 9 Excel unchanged (only their timestamps would differ). Backup
+  `_temp/session_2026-12-07/golden_backup_36/`. `harness/run.py goldens` = 8 in sync.
 - Equity printed as «Reserva de lucros» (a header WITH its total) above its components double-counts in
   the running sum → the equity subtotal stays `empty_label_unresolved` (1Q26 p22). Not handled.
 - ~7% of rows on dense segment-note pages carry `needs_review: true` (intrinsically ambiguous layout).
