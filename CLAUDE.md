@@ -1135,7 +1135,11 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   5 JSON changed in flags only (false twin-tie reviews gone, `out_of_scope` on cash-flow ties, the passing
   cross-period cash check on RECONTEC), 2 more rewritten for key order only (Alvorada, complicated); 2 Excel
   re-exported (RECONTEC, Eztec: the false red rows gone, + the cash check), the other 8 identical. Backup
-  `_temp/session_2026-12-07/golden_backup/`.
+  `_temp/session_2026-12-07/golden_backup/`. Again 2026-12-07 after #35, with the user's approval (diff shown):
+  provider / serasa1 / serasa2 — false order notes gone; Alvorada — `operatingProfitAmount` 8.091.709,17 → empty
+  with review (#35d), the turnover's false note gone, p4 complete DRE anchors (#35e); RECONTEC / Eztec — JSON of
+  note rows only; Raízen / complicated unchanged. 6 Excel re-exported (provider, Alvorada, serasa1 / serasa2 and
+  the two `serasa_report_*.xlsx`). `harness/run.py goldens` = 8 in sync.
 - Equity printed as «Reserva de lucros» (a header WITH its total) above its components double-counts in
   the running sum → the equity subtotal stays `empty_label_unresolved` (1Q26 p22). Not handled.
 - ~7% of rows on dense segment-note pages carry `needs_review: true` (intrinsically ambiguous layout).
