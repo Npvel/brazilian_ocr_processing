@@ -36,6 +36,7 @@ Field kinds:
 Uses the export's own row selection (selection.passing_rows), so the values are those of the
 rows the Excel shows. Standard library only. Never changes a row.
 """
+import re
 from collections import defaultdict
 from itertools import combinations, product
 
@@ -422,6 +423,59 @@ def _resolve(choice, opts, period, checks, skip=()):
 
 
 # --------------------------------------------------------------------------- public
+_OPEN_CASH = re.compile(r"\b(inicio|inicial)\b")
+_CLOSE_CASH = re.compile(r"\b(fim|final)\b")
+_CASH_WORD = re.compile(r"(caixa|disponib|disponivel)")
+PERIOD_LINK = "cash at the start of N = cash at the end of N-1 (cash flow)"
+
+
+def _cash_line(row, opening):
+    """The cash-flow line of the cash at the start (opening) / the end of the period: CVM 6.05.01 / 6.05.02, or a
+    caption «Caixa e equivalentes de caixa no início / no fim do exercício», «Saldo inicial / final de caixa»,
+    «No início / No fim do exercício» (under the cash heading)."""
+    code = row.get("code") or ""
+    if code:
+        return code == ("6.05.01" if opening else "6.05.02")
+    lab = _norm(row.get("label"))
+    word = _OPEN_CASH if opening else _CLOSE_CASH
+    starts = ("no inicio", "inicio") if opening else ("no fim", "no final", "fim")
+    return bool(word.search(lab)) and (bool(_CASH_WORD.search(lab)) or lab.startswith(starts))
+
+
+def _period_link(output, dt, cons):
+    """The cross-period identity: every identity of IDENTITIES holds INSIDE one period, so a whole column of
+    another year passes them all (audit 2026-11-12, COBASI: agent 6051 exported the 31/12/2022 column of a
+    three-year CVM DFP form as N-1 — every check OK, every N-1 value wrong). The cash flow links the periods:
+    the cash at the start of N IS the cash at the end of N-1. Compared within the cash flow only (one cash
+    definition: the balance line may differ — Eztec ITR, cash 71.381 vs the cash flow's 69.477) and only for an
+    annual comparison (DURATION 12 months: an interim N-1 ends at the interim date of N-1, not at the start of
+    N). -> a check dict, or None when the lines are not printed / not unique."""
+    months = ((output.get("metadata") or {}).get("DURATION") or {}).get("normalized_months")
+    if months != 12:
+        return None
+    opening, closing = set(), set()
+    for r, nm1, n in passing_rows(output.get("statements", {}), dt, "CASH_FLOW_LST", cons):
+        if n is not None and _cash_line(r, True):
+            opening.add(n)
+        if nm1 is not None and _cash_line(r, False):
+            closing.add(nm1)
+    if len(opening) != 1 or len(closing) != 1:
+        return None
+    a, b = next(iter(opening)), next(iter(closing))
+    ok = _close(a, b, 1)
+
+    def br(v):
+        return f"{v:,.0f}".replace(",", ".")
+    return {"identity": PERIOD_LINK, "period": "AMOUNT_N-1", "ok": ok, "lhs": a, "rhs": b,
+            "note": "" if ok else f"the N-1 column is NOT the previous period: cash {br(a)} at the start of N, "
+                                  f"{br(b)} at the end of N-1"}
+
+
+def period_link_failed(sbs):
+    """True when the sbs_fields checks prove the N-1 column is not the previous period (Excel / Streamlit)."""
+    return any(c.get("identity") == PERIOD_LINK and not c.get("ok") for c in (sbs or {}).get("checks", []))
+
+
 def compute(output, mapping_fields):
     """{"perspective", "fields": {field: {...}}, "checks": [...]} for a structured output."""
     cands, cons, fin_order = _candidates(output, mapping_fields or {})
@@ -437,6 +491,9 @@ def compute(output, mapping_fields):
         _resolve(choice, opts, p, checks, skip=("totalLiabilitiesAmount",) if derived else ())
         _derive_total_liabilities(choice, opts, cands, after=True)
         per_period[p] = choice
+    link = _period_link(output, resolve_doc_type(output), cons)
+    if link is not None:
+        checks.append(link)
     # a field taking part in an identity that FAILS in a period is flagged for review in that period —
     # the reviewer is pointed at the figures that do not add up (audit 2026-11-04, P12: ZAMP's failed
     # «posttax = pretax ± tax» left pre-tax unflagged; Dom's wrong N-1 assets carried no REVIEW)
@@ -476,6 +533,10 @@ def compute(output, mapping_fields):
         if failed.get(f) and any(entry.get(p) is not None for p in PERIODS):
             review = True
             entry["review_reason"] = "; ".join(failed[f])
+        if link is not None and not link["ok"] and entry.get("AMOUNT_N-1") is not None:
+            # the whole N-1 column is another period: every N-1 value is wrong, whatever its own identities say
+            review = True
+            entry["review_reason"] = "; ".join(x for x in (entry.get("review_reason"), "AMOUNT_N-1: " + link["note"]) if x)
         if review:
             entry["needs_review"] = True
         fields[f] = entry

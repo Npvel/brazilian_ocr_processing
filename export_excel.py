@@ -592,12 +592,22 @@ def build_workbook(output):
 
     counts = {}
     cons_only = consolidado_filter(statements, doc_type)   # decided ONCE per document
+    # the cross-period cash check proves the N-1 column is another period (sbs_fields.PERIOD_LINK): its header
+    # must not claim the previous year's date (audit 2026-11-12, COBASI words-free: the 2022 column under
+    # «31/12/2023»)
+    try:
+        from sbs_fields import period_link_failed
+        n1_unproven = period_link_failed(sbs_fields_of(output))
+    except Exception:  # pragma: no cover
+        n1_unproven = False
     for sheet_name, title, groups in STATEMENT_SHEETS:
         ws = wb.create_sheet(sheet_name)
         subtitle = f"{title}   —   document type: {doc_type}"
+        labels = period_labels(metadata, doc_type, sheet_name)
+        if n1_unproven:
+            labels = ("NOT the previous period — see sbs_fields checks", labels[1])
         counts[sheet_name] = build_statement_sheet(
-            ws, title, subtitle, groups, statements, doc_type, cons_only,
-            period_labels(metadata, doc_type, sheet_name))
+            ws, title, subtitle, groups, statements, doc_type, cons_only, labels)
 
     ws_sbs = wb.create_sheet("sbs_fields")
     counts["sbs_fields"] = build_sbs_fields_sheet(ws_sbs, sbs_fields_of(output), doc_type)

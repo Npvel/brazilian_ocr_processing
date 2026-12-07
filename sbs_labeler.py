@@ -956,6 +956,7 @@ def _stage_match(rows, stmt_name, mapping, match_cfg, stats):
     sbs_match_method, sbs_match_score, sbs_match_source, sbs_scope."""
     variants = mapping["_variants"]
     scope_of = mapping["_scope"]
+    fc = mapping.get("_field_config", {})
     dict_clean = mapping.get("_dict_clean")
     dict_conflict = mapping.get("_dict_conflict")
     stop, benign, thr = match_cfg
@@ -973,7 +974,7 @@ def _stage_match(rows, stmt_name, mapping, match_cfg, stats):
             continue
 
         decided = method = candidates = None
-        review = False
+        tie = None
         if len(hits) == 1:
             decided, method = hits[0][0], ("dict" if source == "dict" else "unique")
         else:
@@ -988,10 +989,18 @@ def _stage_match(rows, stmt_name, mapping, match_cfg, stats):
                 if len(leaders) == 1:
                     decided, method, hits = leaders[0], "scope", pool
                 else:
-                    review = True
                     method = "unresolved_ambiguous"
                     candidates = sorted({f for f, _ in pool})
                     hits = pool
+                    # A tie is NOT flagged here: the twin stage may still resolve it (qualifier / CVM code /
+                    # section), and a tie of fields none of which belongs to this statement (a cash-flow
+                    # «Aplicações financeiras»: cash vs non-current financial assets, both balance fields) is
+                    # a scope question for the scope gate. Flagging it here made the review permanent
+                    # («needs_review is never cleared»): COBASI p21 / ITR_15 1.01.02, audit 2026-11-12.
+                    allowed_here = [f for f in candidates
+                                    if scope_of.get(f) == stmt_name
+                                    or stmt_name in (fc.get(f, {}).get("allowed_statements") or [])]
+                    tie = "pending" if allowed_here else "out_of_scope"
 
         row["sbs_label"] = decided
         row["sbs_match_method"] = method
@@ -1009,7 +1018,30 @@ def _stage_match(rows, stmt_name, mapping, match_cfg, stats):
             stats[f"field_{decided}"] += 1
         if candidates is not None:
             row["sbs_candidates"] = candidates
-        if review:
+        if tie:
+            row["_sbs_tie"] = tie
+    return stats
+
+
+def _stage_settle_ties(rows, stats, clear_positional=False):
+    """End of PASS 1 for one bucket: a tie of the match stage the twin stage did not settle is flagged now. A
+    twin resolved by its own qualifier («circulante») or by its CVM code (x.01 / x.02) is decided — no review, no
+    candidates left (ITR_15 1.01.02 «Aplicações Financeiras» -> current by its code, audit 2026-11-12, I3); one
+    resolved by the positional section keeps the review (a section from markers / arithmetic), except on a
+    SERASA-shape bucket where that section is the deterministic bucket-wide arithmetic (`clear_positional`).
+    Out-of-scope ties wait for the scope gate (PASS 2)."""
+    for row in rows:
+        if row.get("_sbs_tie") != "pending":
+            continue
+        row.pop("_sbs_tie")
+        method = row.get("sbs_match_method")
+        if row.get("sbs_label") is None:
+            row["needs_review"] = True
+            stats["row_sbs_needs_review"] += 1
+        elif method in ("qualifier", "code") or (method == "positional" and clear_positional):
+            row.pop("sbs_candidates", None)
+            stats["twin_tie_settled"] += 1
+        else:
             row["needs_review"] = True
             stats["row_sbs_needs_review"] += 1
     return stats
@@ -1197,12 +1229,9 @@ def _stage_twin_section(rows, stmt_name, mapping, match_cfg, sections, stats,
             row["sbs_match_method"] = method
             fsc = scope_of.get(decided)
             row["sbs_scope"] = "in_scope" if (fsc is None or fsc == stmt_name) else "cross_scope"
-            # Deterministic positional resolution on a SERASA-shape bucket is not
-            # a guess: retract the ambiguity flag/candidates the match stage set.
-            if clear_review and method == "positional":
-                if row.pop("sbs_candidates", None) is not None and row.get("needs_review"):
-                    row["needs_review"] = False
-                    stats["twin_review_cleared"] += 1
+            # Deterministic positional resolution on a SERASA-shape bucket is not a guess: the tie of the
+            # match stage is settled without review (_stage_settle_ties, clear_positional) — a needs_review
+            # already on the row comes from another stage and stays
             stats["twin_resolved"] += 1
     return stats
 
@@ -1285,6 +1314,20 @@ def _stage_scope_gate(statements, mapping, stats):
 
     for bucket, rows in statements.items():
         for r in rows:
+            if r.get("_sbs_tie") == "out_of_scope":
+                # a tie of fields none of which belongs to this statement: blocked like any out-of-scope match
+                # when one of them is held in-home (no data lost) — the flow line is not the balance figure
+                r.pop("_sbs_tie")
+                cands = r.get("sbs_candidates") or []
+                if any(in_home.get(c) or fc.get(c, {}).get("strict_scope") for c in cands):
+                    r["sbs_blocked_reason"] = "out_of_scope"
+                    stats["scope_blocked_tie"] += 1
+                else:
+                    r["needs_review"] = True
+                    r["sbs_review_reason"] = (f"out-of-scope ({bucket}): {' / '.join(cands)}; "
+                                              f"no in-home copy — kept for review")
+                    stats["row_sbs_needs_review"] += 1
+                continue
             f = r.get("sbs_label")
             if not f or f not in fc:
                 continue
@@ -1465,7 +1508,7 @@ def _fmt_amount(value):
     return f"({s})" if neg else s
 
 
-def _stage_balance_liability_totals(statements, mapping, stats):
+def _stage_balance_liability_totals(statements, mapping, stats, document_type=None):
     """Stage 5c — arithmetic totalLiabilitiesAmount + the equity-in-long-term fix.
 
     Runs over the liabilities bucket using the balance identity
@@ -1483,15 +1526,25 @@ def _stage_balance_liability_totals(statements, mapping, stats):
     def tol(v):
         return max(2.0, 0.01 * abs(v))
 
-    def shown(row):
-        # mirror the exporter's visibility: a PRIMARY page, else any (SERASA/ITR/
-        # UPPERCASE keep NOTE rows) — used to prefer the primary balance instance
-        # over NOTE segment copies when several rows carry the same cell.
-        return str(row.get("page_class") or "").startswith("PRIMARY")
+    # The rows the export shows (selection.row_passes — the single source of truth shared with the Excel,
+    # Streamlit and sbs_fields) are preferred when several rows carry the same cell, so the derived total
+    # and the identity fills use the very rows the workbook and sbs_fields use. The old proxy «a PRIMARY
+    # page» picked a release table the ITR export never shows (COBASI p44, audit 2026-11-12: the derived
+    # total liabilities N-1 1.414.146 next to sbs_fields 1.257.379). Without a document type: the proxy.
+    import selection as _sel
+    if document_type:
+        fp = _sel.form_pages(statements, document_type)
+        bypass = {id(r): _sel.is_small_span(rows) for rows in statements.values() for r in rows}
+
+        def shown(row):
+            return _sel.row_passes(row, document_type, bypass.get(id(row), False), cons_only=False, form_pages=fp)
+    else:
+        def shown(row):
+            return str(row.get("page_class") or "").startswith("PRIMARY")
 
     def pick(rows, field, key):
-        """Value of `field` for cell `key`: the PRIMARY instance if any, else the
-        first in-bucket occurrence (so segment-copy NOTE rows never override the
+        """Value of `field` for cell `key`: the instance the export shows if any, else
+        the first in-bucket occurrence (so segment-copy NOTE rows never override the
         real balance)."""
         chosen = None
         for r in rows:
@@ -1890,6 +1943,7 @@ def label_statements(statements, mapping, match_cfg, stats=None, document_type=N
         _stage_match(rows, stmt_name, mapping, match_cfg, stats)
         _stage_twin_section(rows, stmt_name, mapping, match_cfg, sections,
                             stats, clear_review=clear_twin)
+        _stage_settle_ties(rows, stats, clear_positional=clear_twin)
         _stage_empty_label(rows, stmt_name, sections, stats)
         _stage_tax_components(rows, stmt_name, stats)
         if stmt_name in _BALANCE_SCOPES:
@@ -1911,13 +1965,14 @@ def label_statements(statements, mapping, match_cfg, stats=None, document_type=N
     # Arithmetic totalLiabilitiesAmount + equity-in-long-term fix. Runs after the
     # ST/LT/EQ labels are stable (scope-gate) and before dedup, so any relabelled
     # or synthesized total participates in deduplication consistently.
-    _stage_balance_liability_totals(statements, mapping, stats)
+    _stage_balance_liability_totals(statements, mapping, stats, document_type)
     _stage_dedup(statements, mapping, stats)
 
     # Strip internal bookkeeping that must not reach the public output.
     for rows in statements.values():
         for row in rows:
             row.pop("_sbs_code_locked", None)
+            row.pop("_sbs_tie", None)
     # Merge rows a stage appended to the view (the derived total) back into the caller's lists.
     for k, rows in statements.items():
         have = {id(r) for r in full[k]}

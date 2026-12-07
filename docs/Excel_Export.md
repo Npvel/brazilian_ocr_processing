@@ -203,7 +203,12 @@ disturbing that well-defined 4-column logic.
   (12-month) documents: one year earlier; ITR income / cash flow: the same period one year earlier; Serasa
   income: «12m to 31/12 of the previous year». Otherwise the header stays «AMOUNT_N-1». Since 2026-11-05
   the period text «31 DE DEZEMBRO E 2024 E 2023» (a typo of the document, Cibra) also reads as 12 months, so
-  its AMOUNT_N-1 header shows 31/12/2023 / «12m to 31/12/2023».
+  its AMOUNT_N-1 header shows 31/12/2023 / «12m to 31/12/2023». Since 2026-11-12 (#34, COBASI): when the
+  cross-period check of `sbs_fields` FAILS («cash at the start of N = cash at the end of N-1 (cash flow)»,
+  annual documents only — `sbs_fields.period_link_failed`), the exported N-1 column is proven to be another
+  period, so the AMOUNT_N-1 header of the three statement sheets reads «NOT the previous period — see
+  sbs_fields checks» instead of a date the metadata would suggest (COBASI words-free: the 2022 column of the
+  three-year CVM DFP forms under «31/12/2023»).
 - **Rows flagged for review** (since 2026-11-05, audit Cibra m4): a row carrying `needs_review` is filled
   light red (`REVIEW_FILL` `#FDECEA`) on the balance / income / cash_flow sheets and its reason is written
   in words in the 7th column «Review» (`selection.review_reason`, shared with Streamlit): a failing

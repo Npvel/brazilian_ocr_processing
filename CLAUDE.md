@@ -576,6 +576,15 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
       a P&L field, «Interest expenses on borrowed funds», the Indian «finance costs»; the DFC «Juros pagos»
       is a cash figure and not always printed). A separately printed «Variação cambial» is not added.
     - **Held-for-sale assets are current** — implemented in `sbs_fields` (#20g).
+    - **User decisions 2026-11-12** (6051 audit of GUABI, `_audit/3957739/AUDIT_6051.md`):
+      - «Mútuos com partes relacionadas» is **not** a loan — related parties stay out of
+        `short/longTermLiabilitiesAmount`, even with the word «mútuos» (only «mútuos / empréstimos de sócios»
+        are, P11a);
+      - **leases are not loans** («Passivo(s) de arrendamento», IFRS 16). ⚠️ Still to do: the mapping keeps the
+        old SHORT/LONG_TERM_DEBT lease aliases with a qualifier («passivo de arrendamento circulante»,
+        «arrendamentos a pagar curto prazo», …, from `labels_OLD.yaml`) → a caption printed with «circulante»
+        is still labelled a loan; remove them (`build_sbs_mapping.py`, rebuild, measure);
+      - «Fornecedores - risco sacado» stays in `tradeCreditorsAmount` (as the mapping has it).
 
 33. **Column period from the printed header — Stage-1 step 2c''** (`words_recovery.apply_header_periods`,
     right after the zones; OCR words layer; 2026-11-12, audit of agent 6051, `_audit/6051_YEAR_TAGS_ROOT_CAUSE.md`).
@@ -593,8 +602,10 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     - header items from the words layer over the panel's figure area: dates (`31/12/2024`, `C-30/09/2024`),
       years (`2025`), ranges (`01/01/2025 à 30/06/2025`);
     - period: = closing date / closing year / the DURATION range → N; the same day one year earlier, the
-      previous year-end (interim balance, Serasa B) or the range one year earlier → N-1; anything else
-      (quarter range, older year, `01/01/2023` opening balance, Serasa A) → OTHER, left unchanged;
+      previous year-end (interim balance, Serasa B) or the range one year earlier → N-1; a period the header
+      PROVES is neither (an older date / year, `01/01/2023` opening balance, Serasa A, a quarter or another
+      sub-period of N / N-1) → `AMOUNT_N-2`, never exported (since 2026-11-12, #34); an unclear item (a date
+      after the closing date, a range longer than the DURATION) → OTHER, the tag stays;
     - a HEAD = a line with ≥ 2 dated items and nothing else over the figure area — no figure (a data row), no
       lowercase word of running text (Nissan p38: «… em 31 de dezembro de 2024 e 2023 é como segue» stood over
       a matrix of provision types). Its N / N-1 items must alternate (a «2024 | 2023 | 2023» header resolves
@@ -619,6 +630,40 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     - corpus period / grid conflicts 62 → 52, missed words 255 → 208;
     - ALUBAR with the zones switched off: Excel 211 / 211 right with this step alone;
     - before coding, the rule resolved 47 / 47 columns of the 5 documents of the 6051 series right.
+
+34. **Three-year CVM DFP forms; the period across periods; settled twin ties** (2026-11-12, audit of agent
+    6051, COBASI DFP 31/12/2024 — `_audit/3957826/AUDIT_6051.md`, reference `auditor_reference.txt`).
+    Every CVM DFP form prints «Último | Penúltimo | Antepenúltimo Exercício» (2024 | 2023 | 2022). Agent 6051
+    extracted the 1st column as `AMOUNT_N` and the 3rd as `AMOUNT_N-1`, the middle one not at all (p3–26,
+    every form) → the whole exported N-1 was 2022 (121 / 127 cells, 29 / 29 `sbs_fields` N-1), every identity
+    OK, the Excel header «31/12/2023». Root causes, all fixed:
+    - (a) step 2c'' took «OTHER» for «unknown» although the header proves «neither N nor N-1» → such a column
+      becomes `AMOUNT_N-2` (#33). Accepted header lines only (N and N-1 printed, alternating), so a wrong
+      closing date cannot demote anything;
+    - (b) the words grid knew only the extracted columns and the zones: an N / N-1 header item standing over
+      NO extracted column now gives a column of the grid (`apply_header_periods` returns them,
+      `recover(header_cols=...)`) when the words show ONE right-aligned band of ≥ 3 figures under it, clear
+      of the extracted columns; valid only inside its table (`y_lo..y_hi` — two stacked tables at the same x
+      keep their own columns, 1Q26 p34). COBASI words: 253 / 254 cells right (the left one a 1-digit «4»,
+      the known guard). A printed «0» is now recovered in a column of large figures (CVM forms print 0);
+    - (c) every identity holds INSIDE one period → `sbs_fields` adds the cross-period link «cash at the start
+      of N = cash at the end of N-1 (cash flow)» (`PERIOD_LINK`: CVM 6.05.01 / 6.05.02 or the captions),
+      only for an annual comparison (DURATION 12 months) and only within the cash flow (one cash definition:
+      the balance line may differ — Eztec ITR 71.381 vs 69.477, a false alarm for a balance-based link). A
+      failure flags EVERY N-1 value of `sbs_fields` and the Excel N-1 headers read «NOT the previous period»
+      (COBASI words-free: the figures are still 2022 — nothing to recover them from — but no longer silent).
+      Corpus + audits: 13 documents pass, 0 false alarms;
+    - (d) `_stage_balance_liability_totals.pick` preferred a Stage-2 PRIMARY page — a proxy of «what the
+      export shows», wrong for ITR (COBASI: the release table p44 gave the derived total liabilities N-1
+      1.414.146 next to `sbs_fields` 1.257.379) → it uses `selection.row_passes`, like everything else;
+    - (e) the match stage flagged a twin TIE before the twin stage resolved it (by the CVM code / the
+      qualifier) and even when no candidate belongs to the row's statement (a DFC «Aplicações financeiras»:
+      cash vs non-current financial assets) — permanent, since needs_review is never cleared → a tie is
+      recorded (`_sbs_tie`) and flagged only if it stays unresolved (`_stage_settle_ties`, end of PASS 1; a
+      positional resolution keeps the review except on a SERASA-shape bucket); a tie whose candidates all lie
+      outside the statement goes to the scope gate (blocked `out_of_scope` when a candidate is held in-home).
+      Effect: only false «SBS field chosen / not resolved» notes disappear (ITR 1.01.02 / 1.01.01.02 /
+      1.01.02.01.03, DFC «Aplicações financeiras» / «Títulos e valores mobiliários»), no label changes.
 
 ## Stage-2 layers (in `classify_statements.py`)
 
@@ -815,9 +860,10 @@ S1. **Current vs non-current TWINS (Stage 1)** — shared captions split across 
    (doc-type + no-code + no-`total do`) as defence-in-depth: DFP/sample2 carry `total do …` and ITR carries
    codes, so neither can ever enter this branch — its many repeated balance copies are never summed across
    pages. When a twin then resolves `positional` on a `document_type=="SERASA"` bucket, the section is
-   deterministic arithmetic (not a guess), so the ambiguity `needs_review` + `sbs_candidates` raised by the
-   match stage are **retracted** (`_stage_twin_section(clear_review=True)`) — the ONE deliberate exception
-   to "needs_review is never cleared", gated to SERASA so the lone UPPERCASE golden keeps its flags
+   deterministic arithmetic (not a guess), so the tie the match stage recorded is **settled without review**
+   (`_stage_settle_ties(clear_positional=True)`; since 2026-11-12 the match stage no longer flags a tie
+   itself — #34e — so nothing is retracted and a review another stage raised stays), gated to SERASA so the
+   lone UPPERCASE golden keeps its flags
    (it is single-page, so bucket-wide ≡ page-local there: 0 section diffs, 0 label changes). Effect:
    serasa2 both `EMPREST E FINANCIAMENTOS` → ST/LT (was unresolved), serasa1 + provider non-current
    `APLICACOES FINANCEIRAS` → `financialAssetsAmount` (was cash); DFP/ITR/sample2/complicated/complicated2
@@ -965,7 +1011,15 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   Still open:
   - **the words-free fallback:** step 2c'' does not run there, so a 6051 mis-tag on a zone-less 4-column page
     stays. Proposed, not built: align a column's 6051 singles with the N | N-1 alternation, or flag a column
-    whose tags disagree with `needs_review`;
+    whose tags disagree with `needs_review`. A WHOLE N-1 column of another year (a three-year CVM DFP form,
+    #34) is flagged since 2026-11-12 by the cross-period cash check, annual documents only — the figures stay
+    wrong there (nothing to recover them from), but not silently;
+  - **captions cut short by the extraction** (found 2026-11-12, not fixed): 6051 / 5485 often return only the
+    first word(s) of a caption on NOTE pages («Total» of «Total do ativo», «Provisão» of «Provisão para perdas
+    de estoque») and once on an exported page (COBASI p20 6.01.02 «Variações nos» of «… Ativos e Passivos»).
+    A prototype completing the name from the words of its line changed 427 labels on 25 documents, ~10 %
+    partial or wrong (a neighbouring text column captured) → not shipped; a safe rule needs the line's text
+    segmentation;
   - **the corpus on 6051:** re-extract the 22-PDF corpus with the 6051 configuration and compare (harness).
 - **Extraction gap reported to reciTAL (2026-11-05):** on a side-by-side balance with 8 figure columns
   (Cibra p7) the Consolidado 2024 column of the right panel is lost by both agents (5485: 16 of 17, 6051:
@@ -991,7 +1045,12 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   follow-ups (#15 type C, #17, #20g, #26 DRE dash, #30 «Review», #32) — only `provisions` changed, in 3 of
   the 8 JSON (Raízen, RECONTEC, Eztec), the other 5 byte-identical; all 8 Excel files re-exported («Review»
   column, dated headers). `harness/run.py goldens` = 8 in sync. Regenerate again only after showing the
-  new diff to the user.
+  new diff to the user. Since then: 2026-11-12 Alvorada (the balance «DEPRECIAÇÃO/AMORTIZAÇÃO» blocked by the
+  `depreciationAmount` strict scope; its Excel unchanged), 2026-12-07 after #34 with the user's approval —
+  5 JSON changed in flags only (false twin-tie reviews gone, `out_of_scope` on cash-flow ties, the passing
+  cross-period cash check on RECONTEC), 2 more rewritten for key order only (Alvorada, complicated); 2 Excel
+  re-exported (RECONTEC, Eztec: the false red rows gone, + the cash check), the other 8 identical. Backup
+  `_temp/session_2026-12-07/golden_backup/`.
 - Equity printed as «Reserva de lucros» (a header WITH its total) above its components double-counts in
   the running sum → the equity subtotal stays `empty_label_unresolved` (1Q26 p22). Not handled.
 - ~7% of rows on dense segment-note pages carry `needs_review: true` (intrinsically ambiguous layout).

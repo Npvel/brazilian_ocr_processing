@@ -66,6 +66,11 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
    and was never recovered. With the zone column, all 15–16 cells come back, verified. A recovered figure
    in a zone column takes the zone's period and perspective in Stage-1 Step 5. The zones never depend on
    the words layer: without words nothing changes.
+   Since 2026-11-12 the **lost columns of step 2c''** join the grid too (`recover(..., header_cols=)`): an
+   N / N-1 header item over NO extracted column, with one right-aligned band of ≥ 3 figures under it in the
+   words — the column the extraction lost ENTIRELY (COBASI DFP forms: the 2023 column, 0 of 127 figures).
+   Such a column holds only inside its own table (`y_lo..y_hi`); two stacked tables at the same x keep their
+   own columns (1Q26 p34). COBASI: the 2023 column of every form restored, 253 / 254 cells right.
 2. **Candidates.** Every word of the page that is a figure (balanced parentheses; `(9` of «(9 meses)» is
    not), inside the table zone, in a column of the grid, NOT at the spot of an extracted figure (centre of
    one box inside the other) and NOT inside an extracted name.
@@ -94,11 +99,16 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
      - its N / N-1 items alternate;
      - one table per header, down to the next header-like or text line;
      - every figure column of the table stands under exactly one item.
+   - **A column the header proves is neither N nor N-1** (an older year-end — the Antepenúltimo column of a
+     CVM DFP form —, an opening balance, a quarter) becomes `AMOUNT_N-2`, never exported (2026-11-12; before,
+     «OTHER — left unchanged» kept COBASI's 2022 column as N-1). Unclear items (after the closing date) still
+     leave the tag.
    - **Why:** agent 6051 swaps the inner columns of 4-column tables (ALUBAR p10, Cibra). Details and
      measurements — `OCR_Table_Reconstruction.md`, Step 2c''; `CLAUDE.md` #33.
    - **Agreement with the zones:** 2.075 / 2.075 zoned figures of the 18 audit documents; zone figures are
      never changed.
-   - **Counters:** `header_period_lines`, `header_period_columns`, `header_period_set`, `header_zone_agree`,
+   - **Counters:** `header_period_lines`, `header_period_columns`, `header_period_older_columns`,
+     `header_period_set`, `header_period_older_set`, `header_columns_for_words`, `header_zone_agree`,
      `header_zone_conflict`.
 
 ### Guards (each counted in `report["words"]`)
@@ -107,7 +117,7 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
 |---|---|
 | `skip_off_grid` | a figure outside every column of the page (note references, dates, page numbers) |
 | `skip_column_without_period` | the column's figures disagree on the period |
-| `skip_small_in_large_column` | 1 digit, or a bare 2-digit number, in a column of large figures (a dash read as `1`, a footnote `(2)`, a day `31`) — `(27)` / `-45` are kept |
+| `skip_small_in_large_column` | 1 digit, or a bare 2-digit number, in a column of large figures (a dash read as `1`, a footnote `(2)`, a day `31`) — `(27)` / `-45` are kept, and a printed `0` too (since 2026-11-12: CVM forms print 0, never a dash) |
 | `skip_column_filled` | the row already has a figure in that column |
 | `skip_lone_figure` | one unnamed figure on a line: too little evidence |
 

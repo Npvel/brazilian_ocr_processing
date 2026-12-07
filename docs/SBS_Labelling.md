@@ -152,7 +152,15 @@ For each row with a non-empty `label`, **Stage 0 (Match)**:
    the same token-coverage + benign-insertion + fuzzy ≥ threshold rule as Stage 2 (`anchors_lib`),
    so the two stages can never disagree about what a caption says (`sbs_match_source = fuzzy`).
 4. **Tie-break.** One hit → done. Several hits → prefer the field whose home statement is the row's
-   bucket, else the clear top score, else flag `unresolved_ambiguous`.
+   bucket, else the clear top score, else `unresolved_ambiguous` with `sbs_candidates` — recorded, **not
+   flagged yet** (since 2026-11-12, `_sbs_tie`): the twin stage (§6) may still resolve it by the qualifier or
+   the CVM code, and `_stage_settle_ties` (end of Pass 1) flags `needs_review` only if the row stays
+   unresolved, or was resolved by the positional section (except a SERASA-shape bucket). A tie whose
+   candidates ALL lie outside the row's statement (a cash-flow «Aplicações financeiras»: cash vs non-current
+   financial assets) is a scope question: the scope gate blocks it (`out_of_scope`) when a candidate is held
+   in-home, else keeps it for review. Before, the match stage flagged every tie at once, and since
+   needs_review is never cleared, the ITR twins resolved by their code (1.01.02) and the DFC flow lines kept a
+   false «SBS field chosen / not resolved» note (audit 2026-11-12, I3 / C5).
 
 > **Why a dictionary first?** It was measured: exact lookup alone reproduces ~86 % of all labels and
 > recovers a few the fuzzy-only engine missed (an alias carrying `prejuízo` used to *block* a label

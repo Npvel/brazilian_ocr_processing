@@ -24,7 +24,8 @@ layer has all of them, with boxes identical to the extracted value boxes. Three 
 
 What it NEVER does: change an existing figure or name; add a figure outside the page's
 column grid (every recovered figure sits in a column the extraction itself populated — >= 3 figures,
-or a column of a Stage-1 header zone, printed in the table header, whatever its count — and takes
+or a column of a Stage-1 header zone, printed in the table header, whatever its count, or a column
+step 2c'' found printed under its N / N-1 header item with no extracted figure at all — and takes
 that column's period); put a second figure into a column a row already fills; add a figure at
 the spot of an extracted one. The only structural edit: a figure-less name line absorbed into
 the line it continues (the printed name wrapped — same rule as Stage-1 step 4b), its text kept
@@ -120,11 +121,12 @@ def _is_continuation(text):
 class _Page:
     """Geometry of one page: rows, panels, column grid per panel, tokens."""
 
-    def __init__(self, S, page, rows, tokens, tol, panels, pitch, number_format, zones=None):
+    def __init__(self, S, page, rows, tokens, tol, panels, pitch, number_format, zones=None, header_cols=None):
         self.S, self.page, self.rows, self.tol, self.panels, self.pitch = S, page, rows, tol, panels, pitch
         self.tokens = [t for t in tokens if t.get("coordinates") and (t.get("word") or "").strip()]
         self.number_format = number_format
         self.zones = zones
+        self.header_cols = header_cols
         self.figures = [a for r in rows for a in r["amounts"]]
         self.name_boxes = []
         for r in rows:
@@ -145,7 +147,9 @@ class _Page:
         columns of the Stage-1 header zones (step 2c'): a column the table header prints is a column
         even when the extraction left it almost empty (Cibra p7, audit 2026-11-05 M3: the Consolidado
         2024 column of the liabilities held 1-2 extracted figures -> 'off grid', never recovered); a
-        zone column takes the zone's period."""
+        zone column takes the zone's period. Plus the columns of step 2c'' (`header_cols`): a printed N /
+        N-1 column the extraction lost ENTIRELY, found in the words under its header item (COBASI DFP
+        forms: the 2023 column, 0 of 127 figures extracted) — valid only inside its table (y_lo..y_hi)."""
         by_panel = defaultdict(list)
         for a in self.figures:
             if is_figure(a["value"], self.number_format):     # not 'I' / '-' / '(9' / 'meses)'
@@ -181,13 +185,27 @@ class _Page:
                 if not hit:
                     cols.append({"lo": z["lo"], "hi": z["hi"], "period": z["period"], "small": False, "zone": True})
             cols.sort(key=lambda c: c["lo"])
+        for (pg, pa), hcols in (self.header_cols or {}).items():
+            if pg != self.page:
+                continue
+            cols = grid.setdefault(pa, [])
+            for h in hcols:
+                # a column of the extraction / a zone already there wins; two header columns at the same x
+                # belong to two tables stacked on the page (1Q26 p34) and are kept apart by their y-range
+                if any(_cols_match(cc, h) for cc in cols if "y_lo" not in cc):
+                    continue
+                cols.append({"lo": h["lo"], "hi": h["hi"], "period": h["period"], "small": h["small"],
+                             "header": True, "y_lo": h["y_lo"], "y_hi": h["y_hi"]})
+            cols.sort(key=lambda c: c["lo"])
         return grid
 
     def grid_of(self, pa):
         return self.columns.get(pa, [])
 
-    def column_of(self, x_max, pa):
+    def column_of(self, x_max, pa, y=None):
         for i, c in enumerate(self.grid_of(pa)):
+            if "y_lo" in c and (y is None or not c["y_lo"] < y < c["y_hi"]):
+                continue                     # a 2c'' header column holds only inside its own table
             if c["lo"] - COLUMN_MARGIN <= x_max <= c["hi"] + COLUMN_MARGIN:
                 return i
         return None
@@ -315,7 +333,7 @@ def _borrow_columns(P, Q):
                                 for p in pcols):
             continue
         for q in qcols:
-            if q.get("borrowed") or q["period"] is None or any(_cols_match(p, q) for p in pcols):
+            if q.get("borrowed") or q.get("header") or q["period"] is None or any(_cols_match(p, q) for p in pcols):
                 continue
             pcols.append(dict(q, borrowed=True))
             n += 1
@@ -343,12 +361,14 @@ def _apply_label(row, lab, y, c):
         c["labels_wrapped"] += 1
 
 
-def recover(rows, words, report, S, number_format="BR", zones=None):
+def recover(rows, words, report, S, number_format="BR", zones=None, header_cols=None):
     """
     Recover lost cells, lost lines and lost labels of the Stage-1 `rows` (in place) from the
     OCR words layer `words` (list per page of {word, coordinates}). `S` = the structure_ocr
     module (geometry helpers: tolerance, panels, statement routing). `zones` = Stage-1 header zones
-    (step 2c', optional): their columns join the page grid. Counters -> report["words"].
+    (step 2c', optional): their columns join the page grid; `header_cols` = the lost columns step 2c''
+    found under their printed header (apply_header_periods()["cols"], optional) join it too.
+    Counters -> report["words"].
     """
     c = report.setdefault("words", Counter())
     if not words:
@@ -366,7 +386,7 @@ def recover(rows, words, report, S, number_format="BR", zones=None):
     for page in sorted(by_page):
         if 1 <= page <= len(words):
             P = _Page(S, page, by_page[page], words[page - 1] or [], tol, panels,
-                      pitch.get(page, doc_pitch), number_format, zones)
+                      pitch.get(page, doc_pitch), number_format, zones, header_cols)
             if P.zone is not None:
                 pages[page] = P
     for page, P in pages.items():
@@ -393,7 +413,7 @@ def recover(rows, words, report, S, number_format="BR", zones=None):
             if not (P.zone[0] <= _yc(b) <= P.zone[1]):
                 continue
             pa = P.panel(_xc(b))
-            col = P.column_of(b["x_max"], pa)
+            col = P.column_of(b["x_max"], pa, _yc(b))
             if col is None:
                 c["skip_off_grid"] += 1
                 continue
@@ -401,9 +421,10 @@ def recover(rows, words, report, S, number_format="BR", zones=None):
             if column["period"] is None:
                 c["skip_column_without_period"] += 1
                 continue
-            if not column["small"] and (_digits(w) == 1 or re.fullmatch(r"\d{2}", w)):
+            if not column["small"] and w != "0" and (_digits(w) == 1 or re.fullmatch(r"\d{2}", w)):
                 # in a column of large figures: a dash the OCR read as '1', a footnote marker
-                # '(2)', a bare date / note number ('31', '12'). '(27)' / '-45' are kept.
+                # '(2)', a bare date / note number ('31', '12'). '(27)' / '-45' are kept, and so is a
+                # printed zero '0' (CVM forms print 0, never a dash: COBASI 2023 column, 12 zeros).
                 c["skip_small_in_large_column"] += 1
                 continue
             lost.append({"value": w, "period": column["period"], "loc": dict(b), "src": "ocr_words",
@@ -419,7 +440,7 @@ def recover(rows, words, report, S, number_format="BR", zones=None):
                 orphans.append(f)
                 continue
             r = min(line, key=lambda r: (abs(S.row_ref_y(r) - _yc(f["loc"])), r.get("label") is None))
-            if any(P.column_of(a["loc"]["x_max"], f["_panel"]) == f["_col"] for a in r["amounts"]):
+            if any(P.column_of(a["loc"]["x_max"], f["_panel"], _yc(a["loc"])) == f["_col"] for a in r["amounts"]):
                 c["skip_column_filled"] += 1
                 continue
             r["amounts"].append({k: v for k, v in f.items() if not k.startswith("_")})
@@ -541,15 +562,30 @@ def _shift_year(d, k):
 
 
 def _header_period(item, closing, duration_range):
-    """'AMOUNT_N' / 'AMOUNT_N-1' / 'OTHER' of one header item ({kind, start, end | date | year})."""
+    """'AMOUNT_N' / 'AMOUNT_N-1' / 'AMOUNT_N-2' / 'OTHER' of one header item ({kind, start, end | date | year}).
+
+    AMOUNT_N-2 = the header PROVES a period that is neither N nor N-1: an older year-end / year («31/12/2022»
+    next to «31/12/2024 | 31/12/2023» in every CVM DFP form; Serasa column A), an opening balance
+    («01/01/2023 Reapresentado»), a sub-period of N / N-1 (an ITR quarter «01/04/2025 à 30/06/2025» next to the
+    half-year of the DURATION) or any other period ending before the closing date. Such a column is never N
+    or N-1 (audit 2026-11-12, COBASI DFP form: agent 6051 tagged the 2022 column N-1 — the whole exported N-1
+    was 2022). OTHER = unclear, the provider tag stands: a date / year AFTER the closing date (an OCR misread
+    or a subsequent event), a range LONGER than the DURATION ending with it (the metadata period may be the
+    quarter)."""
     if item["kind"] == "range":
         if duration_range:
             span = (item["start"], item["end"])
+            n1 = (_shift_year(duration_range[0], -1), _shift_year(duration_range[1], -1))
             if span == duration_range:
                 return "AMOUNT_N"
-            if span == (_shift_year(duration_range[0], -1), _shift_year(duration_range[1], -1)):
+            if span == n1:
                 return "AMOUNT_N-1"
-            return "OTHER"
+            for ref in (duration_range, n1):
+                if span[1] == ref[1]:
+                    # same end as N / N-1: a shorter range is a sub-period (quarter) -> provably other; a longer
+                    # one may be the real period if the metadata caught the quarter -> unclear
+                    return "AMOUNT_N-2" if span[0] > ref[0] else "OTHER"
+            return "AMOUNT_N-2" if span[1] < duration_range[1] else "OTHER"
         item = {"kind": "date", "date": item["end"]}          # no period range in the metadata: by the end date
     if item["kind"] == "date":
         d = item["date"]
@@ -557,12 +593,12 @@ def _header_period(item, closing, duration_range):
             return "AMOUNT_N"
         if d == _shift_year(closing, -1) or d == (closing[0] - 1, 12, 31):
             return "AMOUNT_N-1"      # the same day one year earlier, or the previous year-end (interim balance)
-        return "OTHER"
+        return "AMOUNT_N-2" if d < closing else "OTHER"
     if item["year"] == closing[0]:
         return "AMOUNT_N"
     if item["year"] == closing[0] - 1:
         return "AMOUNT_N-1"
-    return "OTHER"
+    return "AMOUNT_N-2" if item["year"] < closing[0] - 1 else "OTHER"
 
 
 def _duration_range(metadata):
@@ -616,12 +652,14 @@ def _column_bands(figs):
 
 
 def _line_assignment(items, spans, closing, duration_range):
-    """{band index: (period, header text)} of one header line, or None when the line is not an unambiguous
-    column header: its dated items (left to right, OTHER ones aside) must include N and N-1 and alternate —
-    checked on the HEADER, not on the bands, so a column the extraction left almost empty (Cibra p7
-    Consolidado 2024) does not void the header — and every figure column must stand under exactly one item."""
+    """({band index: (period, header text)}, [item index over no band]) of one header line, or None when the
+    line is not an unambiguous column header: its dated items (left to right, N-2 / OTHER ones aside) must
+    include N and N-1 and alternate — checked on the HEADER, not on the bands, so a column the extraction left
+    almost empty (Cibra p7 Consolidado 2024) or EMPTY (COBASI: the whole 2023 column of every DFP form) does not
+    void the header — and every figure column must stand under exactly one item. The items over no band are
+    the printed columns the extraction lost entirely: apply_header_periods hands them to the words grid."""
     periods = [_header_period(it, closing, duration_range) for it in items]
-    seq = [p for p in periods if p != "OTHER"]
+    seq = [p for p in periods if p in ("AMOUNT_N", "AMOUNT_N-1")]
     if "AMOUNT_N" not in seq or "AMOUNT_N-1" not in seq or any(p == q for p, q in zip(seq, seq[1:])):
         return None
     over = defaultdict(list)       # band -> items over it
@@ -640,18 +678,23 @@ def _line_assignment(items, spans, closing, duration_range):
         # matrix of provision types (Nissan p38: Tributárias | Cível | Trabalhista | Consumidores | Total) is
         # not that table's header
         return None
-    return assign
+    return assign, [k for k in range(len(items)) if not cover[k]]
 
 
 def apply_header_periods(rows, words, metadata, report, S):
     """Step 2c'' (right after the header zones): the period of every figure OUTSIDE a zone whose column
     header prints its year / date, from the OCR words layer. Changes `period` only — never a figure, a
-    name or a perspective. Counters -> report["words"]: header_period_lines / _columns / _set,
-    header_zone_agree / header_zone_conflict (zone figures are never changed here)."""
+    name or a perspective. A column whose header proves another period (an older year, an opening balance,
+    a quarter — see _header_period) leaves N / N-1: AMOUNT_N-2, never exported.
+    Returns {"cols": {(page, panel): [column]}}: the printed N / N-1 columns of an accepted header that the
+    extraction lost entirely, for the words grid (recover(header_cols=...)), or None.
+    Counters -> report["words"]: header_period_lines / _columns / _older_columns / _set,
+    header_columns_for_words, header_zone_agree / header_zone_conflict (zone figures are never changed here)."""
     c = report.setdefault("words", Counter())
     closing = S.closing_date(metadata)
     if not words or not closing:
-        return
+        return None
+    header_cols = defaultdict(list)
     duration_range = _duration_range(metadata)
     panels = S.build_panels(rows, S.make_row_tol(rows))
     by_page = defaultdict(list)
@@ -725,11 +768,21 @@ def apply_header_periods(rows, words, metadata, report, S):
                 if not bands:
                     continue
                 spans = [(min(a["loc"]["x_min"] for a in b), max(a["loc"]["x_max"] for a in b)) for b in bands]
-                assign = _line_assignment(items, spans, closing, duration_range)
-                if not assign:
+                res = _line_assignment(items, spans, closing, duration_range)
+                if not res:
                     continue
+                assign, uncovered = res
                 c["header_period_lines"] += 1
-                c["header_period_columns"] += sum(1 for v in assign.values() if v[0] != "OTHER")
+                c["header_period_columns"] += sum(1 for v in assign.values() if v[0] in ("AMOUNT_N", "AMOUNT_N-1"))
+                c["header_period_older_columns"] += sum(1 for v in assign.values() if v[0] == "AMOUNT_N-2")
+                # a printed column the extraction lost ENTIRELY (an N / N-1 header item over no band) -> a column
+                # of the words grid, so the recovery can restore it (COBASI: 127 figures of 2023, every DFP form)
+                for k in uncovered:
+                    col = _words_column(items, k, tokens, figures, name_boxes, spans, y, y_next, page, pa, panels,
+                                        S, closing, duration_range)
+                    if col is not None:
+                        header_cols[(page, pa)].append(col)
+                        c["header_columns_for_words"] += 1
                 for j, b in enumerate(bands):
                     if j not in assign or assign[j][0] == "OTHER":
                         continue
@@ -741,6 +794,8 @@ def apply_header_periods(rows, words, metadata, report, S):
                         provider = a.get("period_src", a["period"])
                         if a["period"] != period:
                             c["header_period_set"] += 1
+                            if period == "AMOUNT_N-2":
+                                c["header_period_older_set"] += 1
                         a["period"] = period
                         if period != provider:
                             a["period_src"] = provider
@@ -748,3 +803,47 @@ def apply_header_periods(rows, words, metadata, report, S):
                         else:
                             a.pop("period_src", None)
                             a.pop("period_header", None)
+    return {"cols": dict(header_cols)} if header_cols else None
+
+
+def _words_column(items, k, tokens, figures, name_boxes, spans, y_head, y_next, page, pa, panels, S, closing,
+                  duration_range):
+    """The column printed under header item `k` (N / N-1) that the extraction lost entirely, read in the words
+    layer -> {lo, hi, period, small, y_lo, y_hi, text} or None. Its figures: words below the head and above the
+    table's next boundary, in the panel, not an extracted figure nor part of a name, standing under item `k`
+    (x-overlap) and under no other item. Accepted only as ONE right-aligned band (x_max within COLUMN_GAP) of
+    >= COLUMN_MIN_CELLS figures, not note references, clear of the extracted columns."""
+    period = _header_period(items[k], closing, duration_range)
+    if period not in ("AMOUNT_N", "AMOUNT_N-1"):
+        return None
+
+    def under(box, it):
+        return box["x_min"] <= it["box"]["x_max"] + HEADER_X_MARGIN and box["x_max"] >= it["box"]["x_min"] - HEADER_X_MARGIN
+    toks = [t for t in tokens
+            if (is_figure(t["word"], "BR") or is_figure(t["word"], "US"))
+            and y_head < _yc(t["coordinates"]) < y_next
+            and S.panel_of(page, _xc(t["coordinates"]), panels) == pa
+            and under(t["coordinates"], items[k])
+            and not any(under(t["coordinates"], it) for j, it in enumerate(items) if j != k)
+            and not any(_same_spot(t["coordinates"], a["loc"]) for a in figures)
+            and not any(_same_spot(t["coordinates"], nb) for nb in name_boxes)]
+    if len(toks) < COLUMN_MIN_CELLS:
+        return None
+    toks.sort(key=lambda t: t["coordinates"]["x_max"])
+    bands = []
+    for t in toks:
+        if bands and t["coordinates"]["x_max"] - bands[-1][-1]["coordinates"]["x_max"] <= COLUMN_GAP:
+            bands[-1].append(t)
+        else:
+            bands.append([t])
+    bands = [b for b in bands if len(b) >= COLUMN_MIN_CELLS]
+    if len(bands) != 1 or _note_like([t["word"] for t in bands[0]]):
+        return None
+    b = bands[0]
+    lo = min(t["coordinates"]["x_max"] for t in b)
+    hi = max(t["coordinates"]["x_max"] for t in b)
+    x0 = min(t["coordinates"]["x_min"] for t in b)
+    if any(s0 <= hi and x0 <= s1 for s0, s1 in spans):
+        return None                                  # overlaps a column the extraction has: not a lost one
+    return {"lo": lo, "hi": hi, "period": period, "y_lo": y_head, "y_hi": y_next, "text": items[k]["text"],
+            "small": sum(1 for t in b if _digits(t["word"]) <= 2) >= SMALL_COLUMN_SHARE * len(b)}

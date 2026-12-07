@@ -1978,11 +1978,15 @@ def process(data, keep_debug=False, words=None):
     # step 2c': where the table header is unambiguous, the period and perspective of every figure come
     # from the zone (column) it stands in — CLOSING_DATE + ACCOUNT_TYPE frames; elsewhere Step 2c stands
     zones = apply_header_zones(rows, groups, metadata, report)
+    header_cols = None
     if words is not None and _WORDS_AVAILABLE:
         # step 2c'': outside the zones, the period of every figure from the year / date its column header
         # prints (OCR words layer) — agent 6051 tags each figure on its own and swaps the inner columns of
-        # 4-column tables (audit 2026-11-12); without the words layer the step does not run
-        words_recovery.apply_header_periods(rows, words, metadata, report, sys.modules[__name__])
+        # 4-column tables (audit 2026-11-12); a column whose header proves another period (an older year,
+        # a quarter) leaves N / N-1 (AMOUNT_N-2), and a printed N / N-1 column the extraction lost entirely
+        # is handed to the words grid (COBASI DFP forms: 2024 | 2023 | 2022, the 2023 column not extracted,
+        # the 2022 one tagged N-1). Without the words layer the step does not run
+        header_cols = words_recovery.apply_header_periods(rows, words, metadata, report, sys.modules[__name__])
     resolve_extra_period_column(rows, report)
     attach_codes(groups, rows, report)
     merge_wrapped_labels(rows, report)
@@ -1995,8 +1999,10 @@ def process(data, keep_debug=False, words=None):
         # words layer (on by default; absent -> the words-free fallback) — see words_recovery.py
         if _WORDS_AVAILABLE:
             # the header-zone columns join the words grid: a column the header prints is a column
-            # even when the extraction left it almost empty (Cibra p7 Consolidado 2024)
-            words_recovery.recover(rows, words, report, sys.modules[__name__], number_format, zones=zones)
+            # even when the extraction left it almost empty (Cibra p7 Consolidado 2024) — and so do the
+            # columns step 2c'' found under their printed header with no extracted figure at all
+            words_recovery.recover(rows, words, report, sys.modules[__name__], number_format, zones=zones,
+                                   header_cols=(header_cols or {}).get("cols"))
         else:
             report["words"] = Counter({"skipped_no_module": 1})
     if provider_tag(metadata) in PROVIDER_TAGS_NORMALIZED:

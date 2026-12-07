@@ -600,7 +600,12 @@ without zones, all 19 ALUBAR errors reached the Excel.
    |---|---|
    | = closing date / closing year / DURATION range | N |
    | the same day one year earlier, the previous year-end (interim balance, Serasa B), the range one year earlier | N-1 |
-   | anything else: quarter range, older year, `01/01` opening balance, Serasa A | OTHER — left unchanged |
+   | proven to be neither: an older date / year (the Antepenúltimo column of a CVM DFP form, Serasa A), the `01/01` opening balance, a quarter or another sub-period of N / N-1 | `AMOUNT_N-2` — never exported (since 2026-11-12) |
+   | unclear: a date / year after the closing date, a range longer than the DURATION ending with it | OTHER — left unchanged |
+
+   Why the N-2 row (COBASI DFP form, audit 2026-11-12): agent 6051 extracted the 2024 column as N and the 2022
+   column as N-1 of every three-year form, the 2023 one not at all. The header proved the tagged column was
+   31/12/2022, and «OTHER — left unchanged» kept it as N-1: the whole exported N-1 was 2022, every identity OK.
 
 3. A HEAD is a line with ≥ 2 dated items and nothing else over the figure area:
    - no figure — that is a data row;
@@ -617,11 +622,16 @@ without zones, all 19 ALUBAR errors reached the Excel.
    - an item over two columns.
 6. Every figure of the table outside a zone takes its column's period. Zone figures are never changed; the
    step only counts `header_zone_agree` / `header_zone_conflict`.
+7. An N / N-1 header item that stands over NO extracted column is a printed column the extraction lost
+   entirely (COBASI: the 2023 column of every DFP form, 0 of 127 figures). When the words show ONE right-aligned
+   band of ≥ 3 figures under it (under no other item, clear of the extracted columns), the step returns it as a
+   column for the words grid, valid inside its table only (`y_lo..y_hi`); the recovery restores it.
 
 **Provenance and counters.**
 - cell: `period_corrected`, `period_src` (the provider tag), `period_header` (the header text);
-- report: `words.header_period_lines`, `header_period_columns`, `header_period_set`;
-- the words-recovery grid runs after this step and inherits the corrected periods.
+- report: `words.header_period_lines`, `header_period_columns`, `header_period_older_columns`,
+  `header_period_set`, `header_period_older_set`, `header_columns_for_words`;
+- the words-recovery grid runs after this step and inherits the corrected periods and the lost columns.
 
 **Effect (2026-11-12).**
 - On the 18 audit documents header and zones agree on 2.075 / 2.075 zoned figures, 0 conflicts.
