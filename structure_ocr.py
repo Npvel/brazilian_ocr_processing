@@ -417,6 +417,12 @@ def normalize_metadata(meta):
             # «12.2024» (month.year — DIMENSIONAL, audit 2026-11-04 D6): the last day of that month
             mm, yy = int(my.group(1)), int(my.group(2))
             own = [f"{yy}-{mm:02d}-{calendar.monthrange(yy, mm)[1]:02d}"]
+        if not own:
+            # «Jun/25» / «Dezembro/2024» (month name + year — Braskem 4316809, manual test 2026-12-07 T1): the last
+            # day of that month, read by the frame grammar of the header zones (parse_frame_date)
+            fd = parse_frame_date(cd.get("value"))
+            if fd and fd[1] is not None and fd[2] is None:
+                own = [f"{fd[0]}-{fd[1]:02d}-{calendar.monthrange(fd[0], fd[1])[1]:02d}"]
         if own:
             cd["normalized"] = max(own)
         elif du_dates and (year is None or du_dates[-1][:4] >= year.group(1)):
@@ -965,8 +971,10 @@ def _frame_year(s):
 
 def parse_frame_date(raw):
     """A plain column date -> (year, month | None, day | None): '31/12/2024', 'C-31/12/2024' (Serasa
-    column letter), '31/dez/24', '31 de dezembro de 2024', 'DEZEMBRO /2024', '12.2024', '2024'.
-    Anything else (a period label '1T25', a phrase, a number) -> None."""
+    column letter), '31/dez/24', '31 de dezembro de 2024', 'DEZEMBRO /2024', 'Jun/25', '12.2024', '2024'.
+    Anything else (a period label '1T25', a phrase, a number) -> None.
+    'Jun/25' / 'Dez/24' (month name + 2-digit year — Braskem 4316809, manual test 2026-12-07 T1: every frame
+    and the CLOSING_DATE itself, read nowhere before -> no zones, no CLOSING_DATE.normalized)."""
     t = re.sub(r"^[a-z] (?=\d)", "", normalize(raw or ""))
     m = re.fullmatch(r"(\d{1,2}) (\d{1,2}) (\d{2}|\d{4})", t)
     if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(1)) <= 31:
@@ -974,9 +982,9 @@ def parse_frame_date(raw):
     m = re.fullmatch(r"(\d{1,2}) (?:de )?([a-z]+) (?:de )?(\d{2}|\d{4})", t)
     if m and m.group(2) in _FRAME_MONTHS:
         return (_frame_year(m.group(3)), _FRAME_MONTHS[m.group(2)], int(m.group(1)))
-    m = re.fullmatch(r"([a-z]+) (?:de )?(\d{4})", t)
+    m = re.fullmatch(r"([a-z]+) (?:de )?(\d{2}|\d{4})", t)
     if m and m.group(1) in _FRAME_MONTHS:
-        return (int(m.group(2)), _FRAME_MONTHS[m.group(1)], None)
+        return (_frame_year(m.group(2)), _FRAME_MONTHS[m.group(1)], None)
     m = re.fullmatch(r"(\d{1,2}) (\d{4})", t)
     if m and 1 <= int(m.group(1)) <= 12:
         return (int(m.group(2)), int(m.group(1)), None)
@@ -1833,8 +1841,135 @@ def assign_account_types(row, headers, report, zones=None):
         if c.get("src") == "ocr_words":
             # recovered from the OCR words layer (words_recovery step, on by default)
             col["source"] = "ocr_words"
+        if c.get("period_conflict"):
+            # a second column of the same perspective and period in its table (step 2e) — the reason in words
+            col["period_conflict"] = c["period_conflict"]
+            col["period_conflict_proof"] = c.get("period_conflict_proof")
         out_columns.append(col)
     return out_columns
+
+
+# --------------------------------------------------------------------------- #
+# Шаг 2e. Две колонки одной таблицы и перспективы с одним периодом — страховка
+# --------------------------------------------------------------------------- #
+# Braskem 4316809 p3 (manual test 2026-12-07, T1 / T2): «2ºTrim.2025 | 2ºTrim.2024 | Jun/25 | Jun/24», ONE
+# Consolidado table. reciTAL tagged 4 figures of the quarter column AMOUNT_N; the half-year column under the
+# CLOSING_DATE frame «Jun/25» holds the other 17 N figures. One table, one perspective, two N columns — and where the
+# column header is not read (the words-free fallback; a header step 2c'' cannot read) nothing told them apart: the
+# words grid took the quarter column for an N column and wrote 15 more quarter figures into lines that already had
+# their N (the left one shown), and without words the 4 quarter figures stood as N, silently. A safety net, FLAGS
+# ONLY — no period is changed (user decision 2026-12-07, D2: a period set «by exclusion» would lose a whole column
+# when reciTAL loses the frame of the other perspective):
+#   * the column under the closing-date frame (else the one with >= CONFLICT_MAJORITY times the figures of every
+#     other) is the column; every figure of the other one carries `period_conflict` (the reason in words) and its
+#     line needs_review; without a kept column, every such column is flagged;
+#   * it runs after the words recovery: a figure the words grid wrote into such a column is a figure of that column
+#     and is flagged with it (the grid itself is left alone — on notes it rightly fills several columns of one
+#     perspective and period);
+#   * a line with figures in both columns shows the one of the kept column (selection.pick_cells), and a SBS field
+#     valued from a flagged figure is flagged too (sbs_fields).
+# Typed columns only (Controladora / Consolidado), like the «two figures for one column» flag of build_output: a
+# document without perspectives prints such column pairs on purpose (Grupo Moreno p6 «9 meses | 3 meses»: the left
+# one is shown, rightly). One table = columns linked by a shared line, so stacked tables of a page stay apart.
+# Only where a primary statement is printed — a Stage-2 PRIMARY page or a CVM form page (lines with account codes):
+# a primary statement prints ONE column per perspective and period, a note prints several measures side by side
+# (segments, movements of a balance, notional | fair value: audit 3897364 p55, COBASI p89 — measured without this
+# gate, ~1.400 figures of note tables on 13 documents were flagged, nearly all of them wrongly).
+CONFLICT_MIN_CELLS = 3          # a column = >= 3 figures sharing a right edge (= PERIOD_GRID_MIN_REF)
+CONFLICT_MIN_PURITY = 0.9       # its figures agree on ONE perspective and period
+CONFLICT_MAJORITY = 2.0         # without the frame: the kept column holds >= this times the figures of any other
+CONFLICT_FRAME_MARGIN = 0.006   # a CLOSING_DATE frame stands over a column: x-overlap with this margin
+
+
+def flag_period_conflicts(rows, groups, metadata, headers, zones, report, classification=None):
+    """Step 2e (after the header steps 2c' / 2c'' / 2d and the words recovery, before build_output): see the comment
+    above. Sets `period_conflict` on the figures of a second column; counters -> report["columns"]."""
+    primary = {pg for pg, v in (classification or {}).items()
+               if str((v or {}).get("page_class") or "").startswith("PRIMARY")}
+    primary |= {r["page_nb"] for r in rows if r.get("code")}
+    closing = closing_date(metadata)
+    frames = _header_frames(groups, "CLOSING_DATE") if closing else {}
+    panels = build_panels(rows, make_row_tol(rows))
+    scratch = new_report()                 # assign_account_types counts into a report: not this one
+    items_by = defaultdict(list)           # (page, panel) -> [(row, amount, (account_type, period))]
+    for r in rows:
+        if not r["amounts"] or r.get("non_figure_line") or r.get("other_statement") or r["page_nb"] not in primary:
+            continue
+        cols = sorted(r["amounts"], key=lambda a: xc(a["loc"]))
+        for a, col in zip(cols, assign_account_types(r, headers, scratch, zones)):
+            if col["account_type"] and col["period"] in ("AMOUNT_N", "AMOUNT_N-1") \
+                    and is_wellformed_figure(a["value"]):
+                items_by[(r["page_nb"], panel_of(r["page_nb"], xc(a["loc"]), panels))].append(
+                    (r, a, (col["account_type"], col["period"])))
+    for (page, _pa), items in items_by.items():
+        items.sort(key=lambda t: t[1]["loc"]["x_max"])
+        bands = []
+        for t in items:
+            if bands and t[1]["loc"]["x_max"] - bands[-1][-1][1]["loc"]["x_max"] <= PERIOD_GRID_BAND_GAP:
+                bands[-1].append(t)
+            else:
+                bands.append([t])
+        cols = []
+        for b in bands:
+            if len(b) < CONFLICT_MIN_CELLS:
+                continue
+            key, n = Counter(t[2] for t in b).most_common(1)[0]
+            if n / len(b) >= CONFLICT_MIN_PURITY:
+                cols.append({"key": key, "items": b, "n": n,
+                             "lo": min(t[1]["loc"]["x_min"] for t in b), "hi": max(t[1]["loc"]["x_max"] for t in b),
+                             "top": min(t[1]["loc"]["y_min"] for t in b), "rows": {id(t[0]) for t in b}})
+        if len(cols) < 2:
+            continue
+        root = list(range(len(cols)))
+
+        def find(i):
+            while root[i] != i:
+                root[i] = root[root[i]]
+                i = root[i]
+            return i
+        for i in range(len(cols)):
+            for j in range(i + 1, len(cols)):
+                if cols[i]["rows"] & cols[j]["rows"]:
+                    root[find(i)] = find(j)
+        same = defaultdict(list)
+        for i, c in enumerate(cols):
+            same[(find(i), c["key"])].append(c)
+        for (_t, (acc, period)), cs in same.items():
+            if len(cs) < 2:
+                continue
+            report["columns"]["period_conflict_tables"] += 1
+            kept, why, proof = None, "", None
+            if period == "AMOUNT_N":
+                under = []
+                for c in cs:
+                    fr = [f for f in frames.get(page, []) if frame_kind(f["raw"], closing) == "N"
+                          and f["x_min"] <= c["hi"] + CONFLICT_FRAME_MARGIN
+                          and f["x_max"] >= c["lo"] - CONFLICT_FRAME_MARGIN and f["y"] < c["top"]]
+                    if fr:
+                        under.append((c, fr[0]["raw"]))
+                if len(under) == 1:
+                    kept, why, proof = under[0][0], f", under the closing-date header «{under[0][1]}»", "frame"
+            if kept is None:
+                by = sorted(cs, key=lambda c: -c["n"])
+                if by[0]["n"] >= CONFLICT_MAJORITY * by[1]["n"]:
+                    kept, why, proof = by[0], f", {by[0]['n']} figures", "majority"
+            for c in cs:
+                if c is kept:
+                    continue
+                if kept is not None:
+                    text = (f"a second {acc} {period} column in this table (x {c['hi']:.3f}); {period} is the "
+                            f"column at x {kept['hi']:.3f}{why}")
+                else:
+                    text = (f"{len(cs)} columns tagged {acc} {period} in this table (x "
+                            + ", ".join(f"{o['hi']:.3f}" for o in sorted(cs, key=lambda o: o["hi"]))
+                            + f"): which one is {period} is not known")
+                for _r, a, k in c["items"]:
+                    if k == (acc, period):
+                        a["period_conflict"] = text
+                        # what proves the kept column: its closing-date frame, or only its share of the figures
+                        # (selection.cell_doubt: a line showing the kept figure is in doubt only without the frame)
+                        a["period_conflict_proof"] = proof
+                        report["columns"]["period_conflict"] += 1
 
 
 # --------------------------------------------------------------------------- #
@@ -1921,6 +2056,10 @@ def build_output(rows, headers, report, keep_debug, classification=None, number_
         if any(v > 1 for v in named_dup.values()):
             row_obj["needs_review"] = True
             report["rows"]["column_collision"] += 1
+        # 3) A figure of a second column of the same perspective and period in its table (step 2e)
+        if any(c.get("period_conflict") for c in columns):
+            row_obj["needs_review"] = True
+            report["rows"]["period_conflict"] += 1
         if row_obj.get("needs_review"):
             report["rows"]["needs_review"] += 1
 
@@ -2063,6 +2202,7 @@ def process(data, keep_debug=False, words=None):
     number_format = detect_number_format(a["value"] for r in rows for a in r["amounts"])
     report["number_format"] = number_format
     infer_unit_from_cents(metadata, rows)
+    headers = build_account_headers(groups, lst_pages)
     if words is not None:
         # words layer (on by default; absent -> the words-free fallback) — see words_recovery.py
         if _WORDS_AVAILABLE:
@@ -2073,9 +2213,11 @@ def process(data, keep_debug=False, words=None):
                                    header_cols=(header_cols or {}).get("cols"), serasa=serasa)
         else:
             report["words"] = Counter({"skipped_no_module": 1})
+    # step 2e: on a primary statement two columns of one table claim the same perspective and period -> the
+    # figures of the one NOT under the closing-date frame are flagged (never re-dated), words figures included
+    flag_period_conflicts(rows, groups, metadata, headers, zones, report, classification)
     if serasa:
         tag_serasa_analysis(rows, report)
-    headers = build_account_headers(groups, lst_pages)
     statements = build_output(rows, headers, report, keep_debug, classification, number_format, zones)
     if _SIGN_PROOF_AVAILABLE:
         # step 5b: a lost minus / a dash read as «1», repaired only where the arithmetic proves it

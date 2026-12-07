@@ -19,7 +19,8 @@ structured, **page-classified**, **SBS-labelled** JSON. Three stages:
   period comes from the year / date the column's header prints, read in the OCR words layer (step 2c'',
   #33) — attach row codes,
   carry document metadata; then repair the OCR sign / dash errors the statement's own arithmetic
-  proves (`sign_proof.py`, step 5b — sensitive detail #26).
+  proves (`sign_proof.py`, step 5b — sensitive detail #26). On a primary page a figure standing in a SECOND column
+  of the same perspective and period of its table is flagged, never re-dated (step 2e, #37).
 - **Stage 2 — page classification** (`classify_statements.py`): label each page
   `PRIMARY:{BALANCE|INCOME|CASH_FLOW}` / `NOTE` / `JUNK` with confidence + reasons.
   Philosophy: **tag, never delete.**
@@ -117,18 +118,18 @@ confidential data (git-ignored `*.json`).
 
 | File | Role | Run directly? |
 |---|---|---|
-| `structure_ocr.py` | **Entry point** — Stage 1 + Stage 2 + Stage 3; computes `document_type`; header zones (step 2c', #31) | Yes (CLI) |
-| `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); step 2c'' `apply_header_periods`: outside the zones, the period of a column from its printed header (#33); the top block of a page continuing the previous page borrows its columns inside the block (#35a); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
+| `structure_ocr.py` | **Entry point** — Stage 1 + Stage 2 + Stage 3; computes `document_type`; header zones (step 2c', #31); step 2e `flag_period_conflicts` — a second column of one perspective and period on a primary page, flags only (#37) | Yes (CLI) |
+| `words_recovery.py` | Stage-1 add-on, **ON by default** (2026-11-12) — recovery from the OCR words layer (cells / lines / labels / Serasa DURATION); its column grid also takes the header-zone columns (#31); step 2c'' `apply_header_periods`: outside the zones, the period of a column from its printed header (#33) — months «Jun/25», sub-period labels «2ºTrim.2025» → N-2, tight items matched by the right edge (#37); the top block of a page continuing the previous page borrows its columns inside the block (#35a); pluggable, deletable | No (`structure_ocr.py`: `<id>_words.json` automatic, `--words`, `--no-words`) |
 | `sign_proof.py` | Stage-1 step 5b — lost minus / dash read as «1» repaired ONLY where the CVM code tree or a printed subtotal proves it (`sign_corrected` / `dash_corrected`, `value_raw`, `proof`); the income statement gets the dash test only, never a sign flip (#26); equations in a fixed (sorted) order — deterministic `proof` (#35h); stdlib only | No (library) |
-| `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`); right of use subtracted from fixed / intangible assets, pre-tax from the cash flow when proven (#35g); N-1 year check of CVM forms (`n1_check`, #36) | No (library) |
-| `selection.py` | **Shared** — which rows / figures the export shows (`passing_rows`, `pick_cells`, `consolidado_filter`, ITR `form_pages`, `is_per_share`) and why a row is flagged (`review_reason`, the «Review» column); stdlib only, used by Excel, Streamlit, harness, `sbs_fields` | No (library) |
+| `sbs_fields.py` | Stage-3 end — ONE value per SBS field and period, identity-proven, hierarchy-aware (`sbs_fields` key, Excel sheet `sbs_fields`); right of use subtracted from fixed / intangible assets, pre-tax from the cash flow when proven (#35g); N-1 year check of CVM forms (`n1_check`, #36); a value made of a doubtful figure is flagged (`selection.cell_doubt`, #37) | No (library) |
+| `selection.py` | **Shared** — which rows / figures the export shows (`passing_rows`, `pick_cells`, `consolidado_filter`, ITR `form_pages`, `is_per_share`) and why a row is flagged (`review_reason`, the «Review» column), `cell_doubt` (#37); `pick_cells` prefers a figure not flagged `period_conflict`; stdlib only, used by Excel, Streamlit, harness, `sbs_fields` | No (library) |
 | `classify_statements.py` | Stage-2 classifier (4 layers + safety-net); layer 3c checks the closing anchor's position (`_closes_page`, #35e) | No (library) |
 | `doc_type.py` | **Shared** — document-type detection + filter policy (single source of truth) | No (library) |
 | `sbs_labeler.py` | Stage-3 SBS labeller (`sbs_label`) | Yes (CLI, post-process) |
 | `export_excel.py` | Stage-4 Allianz Excel export (metadata/balance/income/cash_flow/sbs_fields; flagged rows light red + «Review» column) | Yes (CLI) |
 | `app.py` | **Streamlit front-end** — upload/review/export; reuses `export_excel` (screen == Excel, incl. the «Review» column) | Yes (`streamlit run`) |
 | `.streamlit/config.toml` | **Config** — Streamlit Allianz theme + 50 MB upload limit | — |
-| `build_sbs_mapping.py` | Regenerates `sbs_label_mapping.json` from YAML + xlsx (+ `EXTRA_ALIASES`, `DROP_ALIASES`, `EXTRA_SCOPE`, `STRICT_SCOPE`, `INCOME_TIER_SERASA`, `code_map`) | Yes (CLI) |
+| `build_sbs_mapping.py` | Regenerates `sbs_label_mapping.json` from YAML + xlsx (+ `EXTRA_ALIASES`, `DROP_ALIASES`, `EXTRA_SCOPE`, `STRICT_SCOPE`, `INCOME_TIER_SERASA`, `code_map`, `AMBIGUITY_GROUPS` with the debt caption prefixes `shared_prefixes` / `prefix_exclude`, #37) | Yes (CLI) |
 | `anchors_lib.py` | **Shared** matching/parsing/geometry — single source of truth | No (library) |
 | `diagnose_pages.py` | Read-only Stage-2 diagnostics | Yes (run from project dir) |
 | `harness/run.py`, `harness/hcore.py` | **Regression harness** on the 22 reciTAL PDFs (scoreboard, diff) | Yes (`python3.13 -E -P`) |
@@ -594,6 +595,16 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
         `cashAndSecuritiesAmount`, non-current → `financialAssetsAmount`;
       - **pre-tax profit from the cash flow** when the DRE prints no pre-tax line, ONLY if proven: post-tax (DRE)
         = the cash flow's pre-tax line ± tax (DRE; none printed → 0) (Nissan).
+    - **User decisions 2026-12-07, manual test** (Braskem 4316809, `_audit/MANUAL_TEST_LOG.md` T1–T5, #37):
+      - **interim DRE / DFC = the cumulative pair** (D1): «Jun/25 | Jun/24» are N / N-1, the quarter columns
+        «2ºTrim.2025 | 2ºTrim.2024» → `AMOUNT_N-2` (kept in JSON, never exported);
+      - **a second column of one perspective and period is flagged, never re-dated** (D2): a period set «by
+        exclusion» would lose a whole column when reciTAL loses the frame of the other perspective;
+      - **loans = every liabilities line whose caption starts with «Financiamento(s)»** (D3: «все кредиты и займы от
+        банков, где есть слово Financiamentos»), current / non-current by section; NOT loans: «Mútuo de acionista
+        não controlador» (related party), leases, derivatives, «Contas a pagar a empresas ligadas»; «Evento
+        geológico Alagoas» (a provision the caption does not name) has no field;
+      - the Streamlit default view («SBS Matched») stays as is (D4).
 
 33. **Column period from the printed header — Stage-1 step 2c''** (`words_recovery.apply_header_periods`,
     right after the zones; OCR words layer; 2026-11-12, audit of agent 6051, `_audit/6051_YEAR_TAGS_ROOT_CAUSE.md`).
@@ -761,6 +772,57 @@ Without `-o`, `structure_ocr.py` writes `<input>_structured.json` next to the in
     words-free — all three wrong (already flagged); the 6 ITR — confirmed by the header with words; words-free the
     balance confirmed by cash on 4 of 6 (Eztec's cash definitions differ, ITR_15 prints no cash lines), the DRE /
     cash flow doubtful (an interim cash flow has no cross-period link). No new review on the current data.
+
+37. **Interim columns: months, quarters, a second N column — manual test 2026-12-07** (Braskem 4316809 «Audit_02»,
+    interim statements 30/06/2025, DFP_4COL, agent 6051; `_audit/MANUAL_TEST_LOG.md` T1–T5; user decisions D1–D3, #32). The DRE /
+    DFC print «2ºTrim.2025 | 2ºTrim.2024 | Jun/25 | Jun/24» under ONE «Consolidado»; 6051 tagged 4 quarter figures
+    AMOUNT_N. «Jun/25» was read nowhere → no `CLOSING_DATE.normalized` → zones (#31) and step 2c'' (#33) off on the
+    whole document; the words grid took the 4-figure quarter column for an N column and wrote 15 more quarter
+    figures into lines that had their N; the left one was shown → 19 of 21 DRE lines and 8 `sbs_fields` wrong with
+    words, SILENTLY (identities hold inside the quarter). Fixed:
+    - (a) **month-year** «Jun/25», «Dez/24», «Dezembro/2024»: `normalize_metadata` (→ the last day of the month),
+      `parse_frame_date` (2-digit year after a month name), step 2c'' items (`words_recovery._month_year`);
+    - (b) **sub-period labels** «2ºTrim.2025», «2T25», «1S25», «06M25» (`_sub_label`, up to 3 adjacent words) on a
+      header line that ALSO prints the year-to-date columns → `AMOUNT_N-2` when shorter than the year to date (D1;
+      kept in JSON, never exported); a line of sub-period labels only resolves nothing, as before;
+    - (c) **tight header items** (Braskem: two labels 0.006 apart, one column under both within `HEADER_X_MARGIN`):
+      each column is matched to the ONE item sharing its right edge (`_right_edge_assignment`), else the line
+      resolves nothing — this also resolved the 1Q26 notes p32 / p49 / p56 / p66 (116 wrong periods → 2);
+    - (d) **step 2e `flag_period_conflicts`** — a safety net, FLAGS ONLY (D2): on a PRIMARY page or a CVM form page,
+      two right-aligned columns of one table (linked by a shared line) with the same perspective and period → the
+      one under the closing-date frame (else ≥ 2× the figures) stands; every figure of the other carries
+      `period_conflict` (the reason in words) + `period_conflict_proof` (`frame` / `majority` / null), its line
+      `needs_review`; runs AFTER the words recovery (words figures in that column are flagged with it);
+      `pick_cells` writes the kept column's figure; `sign_proof` leaves flagged figures out. ⚠️ Typed columns only
+      (Grupo Moreno p6 «9 meses | 3 meses» has no perspectives and prints the pair on purpose). ⚠️ NOT on note
+      pages and NOT through the words grid's vote: measured that way, ~1.400 figures of multi-measure note tables on
+      13 documents were flagged, nearly all wrongly (segments 3897364 p55, deferred-tax movement COBASI p89), and ~250
+      correct words cells were lost (Raízen p51 notional | fair value). Gated: 2 places of 86 runs, both right —
+      Braskem p3 words-free (4 exported lines) and COBASI p8 words-free (Individual DFC form, not exported);
+    - (e) **`sbs_fields` inherits the doubt** (`selection.cell_doubt`): a value made of a `period_conflict` figure
+      (shown for lack of another), of a line with two figures for one column, or of a kept figure whose column only
+      the majority proved → `needs_review`, «AMOUNT_N: … — p3 «…»» appended to `review_reason`;
+    - (f) **T4 — equity lines** (`sbs_labeler._EQUITY_KEYWORDS` + `_EQUITY_PATTERNS`, liabilities scope only):
+      «Outros resultados abrangentes» (8 documents), «Ágio na aquisição de controlada», «… transação(ões) de
+      capital», «… emissão de ações», «Total atribuível aos acionistas …», «Participação(ões) de / dos (acionistas)
+      não controladores» — NOT a bare «acionistas não controladores» (dividends payable to them are a liability).
+      Braskem's unnamed equity total (3.258) / (4.278) had taken `financialLiabilitiesLongTerm` and the identity
+      failed by the minority interest 547 / 504;
+    - (g) **T5 — aliases and the loan prefix** (`build_sbs_mapping.py`): EBIT «Resultado / Lucro antes das despesas
+      financeiras líquidas e impostos», CAPEX «Adições ao imobilizado (e) (ao) intangível», CFI «Utilização de caixa
+      em / nas atividades de investimentos», provisions «Provisões judiciais», loans «Financiamentos e debêntures»
+      (+ the debt shared list); the debt group's `shared_prefixes` («financiamento(s)»): a liabilities line matching
+      NO field, with figures, whose caption STARTS with the prefix is a loan (D3), current / non-current like a
+      shared caption (`sbs_match_source = "prefix"`), left alone without a section; `prefix_exclude` keeps out
+      leases (`arrendamento(s)` — «Financiamento por arrendamento», 3897366 / 3955281 exported), related parties,
+      suppliers / risco sacado, taxes; partners' loans stay loans (#21).
+    Effect (22 corpus + 21 audit documents, both modes; scripts `_temp/manual/4316809/`): only Braskem changes —
+    words: 119 / 119 exported lines = the printed columns, all 31 `sbs_fields` right, 0 failing identities (before:
+    8 DRE fields wrong silently, equity wrong, 4 fields empty, the balance identity failing); words-free: the 4
+    quarter lines red with the reason, `sbs_fields` the same as with words except `posttaxProfitAmount` (caption
+    cut, EXTR). Every other output byte-identical (Excel, `sbs_fields`, JSON rows; harness scoreboards, goldens 8 in
+    sync, selftest OK) — except 1Q26 words (notes p32 / p49 / p56 / p66 periods corrected, Excel unchanged) and the
+    two words-free step-2e places above.
 
 ## Stage-2 layers (in `classify_statements.py`)
 
@@ -1130,12 +1192,15 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   Still open:
   - **the words-free fallback:** step 2c'' does not run there, so a 6051 mis-tag on a zone-less 4-column page
     stays. Proposed, not built: align a column's 6051 singles with the N | N-1 alternation, or flag a column
-    whose tags disagree with `needs_review`. A WHOLE N-1 column of another year (a three-year CVM DFP form,
+    whose tags disagree with `needs_review`. Since 2026-12-07 a second column of ONE perspective and period on a
+    primary page is flagged (step 2e, #37); a column whose tag is simply wrong (N-1 tagged N with no N column
+    next to it) still is not. A WHOLE N-1 column of another year (a three-year CVM DFP form,
     #34) is flagged since 2026-11-12 by the cross-period cash check, annual documents only — the figures stay
     wrong there (nothing to recover them from), but not silently;
   - **captions cut short by the extraction** (found 2026-11-12, not fixed): 6051 / 5485 often return only the
     first word(s) of a caption on NOTE pages («Total» of «Total do ativo», «Provisão» of «Provisão para perdas
-    de estoque») and once on an exported page (COBASI p20 6.01.02 «Variações nos» of «… Ativos e Passivos»).
+    de estoque») and on exported pages (COBASI p20 6.01.02 «Variações nos» of «… Ativos e Passivos»; Braskem
+    4316809 p3 «Lucro», «Acionistas», «Participação» — words-free its `posttaxProfitAmount` stays empty, #37).
     A prototype completing the name from the words of its line changed 427 labels on 25 documents, ~10 %
     partial or wrong (a neighbouring text column captured) → not shipped; a safe rule needs the line's text
     segmentation;
@@ -1153,8 +1218,9 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   - note pages with two tables or a table continued from the previous page (`type_header_inside_table`) —
     step 2c'' takes one table per header (#33) but never a table whose header is on the previous page.
 
-  On 1Q26 p49 / p56 / p66 (notes, not exported) step 2c keeps 25 period errors — step 2c'' resolves none
-  of those tables (it corrected 1Q26 p59).
+  On 1Q26 p49 / p56 / p66 (notes, not exported) step 2c keeps 25 period errors words-free; with the words layer
+  step 2c'' resolves them since 2026-12-07 (header items printed tight, matched by the right edge — #37c; on p32 /
+  p49 / p56 / p66 116 wrong periods → 2).
 - The period length is not inferred from a single date («31 DE DEZEMBRO DE 2023», Delfia) and the
   currency is never inferred when not printed.
 - Streamlit shows decimals and (since 2026-11-05) the «Review» column, but not the «(per share)» marker
@@ -1195,7 +1261,10 @@ dates the metadata proves (`period_labels`), figures with decimals keep them, pe
   non-operating income) also the same day; the 6051 audit of ALUBAR (2026-11-12, A1–A4) added CFO «Fluxo
   de caixa líquido proveniente(s) das atividades operacionais», CFI «Fluxo de caixa proveniente das
   (utilizado nas) …» without «líquido», CAPEX in the plural «Aquisições de imobilizado / de intangível» and
-  D&A «Amortização de intangível» (corpus effect: only ALUBAR's four fields); add via `EXTRA_ALIASES` in `build_sbs_mapping.py` (+
+  D&A «Amortização de intangível» (corpus effect: only ALUBAR's four fields); the manual test of Braskem
+  (2026-12-07, T5) added EBIT «… antes das despesas financeiras líquidas e impostos», CAPEX «Adições ao imobilizado
+  e intangível», CFI «Utilização de caixa em atividades de investimentos», provisions «Provisões judiciais», loans
+  «Financiamentos e debêntures» + the «Financiamento(s) …» caption prefix (#37g; corpus effect: Braskem only); add via `EXTRA_ALIASES` in `build_sbs_mapping.py` (+
   `EXTRA_SCOPE` if source-less, + the twin group's shared list for a current/non-current caption), or
   `labels_OLD.yaml`, then rebuild).
   ⚠️ `totalLiabilitiesAmount` is INTENTIONALLY alias-less — it is resolved **arithmetically** (current +

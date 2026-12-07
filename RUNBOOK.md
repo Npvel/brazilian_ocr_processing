@@ -725,6 +725,7 @@ symptom comes back, the rule named in the Fix column is the place to look (step 
 | Symptom | Cause | Fix |
 |---|---|---|
 | A row is light red in the Excel / on the screen | The pipeline flagged it `needs_review` | Read its «Review» column (the reason in words) and check the page; not an error by itself. |
+| An interim DRE / DFC shows the QUARTER figure as AMOUNT_N (columns «2ºTrim.2025 \| 2ºTrim.2024 \| Jun/25 \| Jun/24») | The extraction tagged the quarter column N and the column header was not read | With the words layer step 2c'' reads the month / quarter labels: the quarter column → `AMOUNT_N-2` (not exported, user decision 2026-12-07). Without words, or where the header is not read, step 2e flags the second N column on a primary page: the line is light red, «a second Consolidado AMOUNT_N column in this table …», and a `sbs_fields` value taken from it is flagged too — check the page. |
 | Output has **no** `page_classification` key | Stage 2 was skipped | Check report `classification` block: install `pyyaml`, ensure `anchors.yaml` exists (§2). |
 | A real statement classified as `NOTE` | Its total-line wording differs from the lexicon | Add the variant to `aliases` in `anchors.yaml` (§7), re-run diagnostics. |
 | A note classified as `PRIMARY` | Anchor set too loose, or it is a segment table with ≤4 columns | Tighten `required_anchors`; check the `reasons` list for why. A later repeat with a different, ODD column count is already demoted (reconciliation note). |

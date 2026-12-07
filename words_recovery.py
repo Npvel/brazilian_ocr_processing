@@ -602,6 +602,77 @@ def recover_metadata(metadata, words, report):
 # step 2d); a header item over two columns, or two items over one column, resolves nothing.
 _HDR_DATE = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{4})(?!\d)")
 _HDR_YEAR = re.compile(r"^[\(\[]?((?:19|20)\d{2})[\)\]]?[*:.,;]?$")
+# «Jun/25», «Dez/24», «Dezembro/2024» — a month name and its year (Braskem 4316809, manual test 2026-12-07 T1:
+# «Jun/25 | Dez/24» over the balance, «Jun/25 | Jun/24» over the half-year DRE / DFC, read nowhere before)
+_HDR_MONTH = re.compile(r"^[\(\[]?([A-Za-zÀ-ÿ]{3,9})\.?[/\-.]((?:19|20)?\d{2})[\)\]]?[*:.,;]?$")
+_HDR_MONTHS = {"jan": 1, "janeiro": 1, "fev": 2, "fevereiro": 2, "mar": 3, "marco": 3, "março": 3, "abr": 4,
+               "abril": 4, "mai": 5, "maio": 5, "jun": 6, "junho": 6, "jul": 7, "julho": 7, "ago": 8,
+               "agosto": 8, "set": 9, "setembro": 9, "out": 10, "outubro": 10, "nov": 11, "novembro": 11,
+               "dez": 12, "dezembro": 12}
+
+
+def _month_year(word):
+    """(year, month) of a «Jun/25» / «Dezembro/2024» header word, or None."""
+    m = _HDR_MONTH.match((word or "").strip())
+    if not m or m.group(1).lower() not in _HDR_MONTHS:
+        return None
+    y = int(m.group(2))
+    return (y + 2000 if y < 100 else y, _HDR_MONTHS[m.group(1).lower()])
+
+
+# Sub-period labels: a quarter «2ºTrim.2025» / «2T25» / «1Tri/23» / «4T24», a semester «1S25», n months «06M25»
+# (user decision 2026-12-07, D1 — Braskem 4316809 p3: «2ºTrim.2025 | 2ºTrim.2024 | Jun/25 | Jun/24», the quarter
+# next to the half-year; read nowhere before, so the header line was rejected and the words grid took the
+# quarter column for N). Calendar months: quarter q = months 3q-2..3q, semester s = 6s-5..6s, «nnM» = 1..nn.
+_HDR_QUARTER = re.compile(r"^[\(\[]?([1-4])\s*[ºo°ª]?\s*(?:t|tri|trim|trimestre)\.?\s*[/\-.]?\s*((?:19|20)?\d{2})"
+                          r"[\)\]]?[*:.,;]?$", re.IGNORECASE)
+_HDR_SEMESTER = re.compile(r"^[\(\[]?([12])\s*[ºo°ª]?\s*(?:s|sem|semestre)\.?\s*[/\-.]?\s*((?:19|20)?\d{2})"
+                           r"[\)\]]?[*:.,;]?$", re.IGNORECASE)
+_HDR_NMONTHS = re.compile(r"^[\(\[]?(\d{1,2})\s*m\s*((?:19|20)?\d{2})[\)\]]?[*:.,;]?$", re.IGNORECASE)
+HEADER_SUB_GAP = 0.01   # «2º Trim. 2025» printed as 2-3 words: at most this apart (DUTRA «1° SEM | 2023»: 0.068)
+
+
+def _sub_period(text):
+    """(year, first month, last month) of a sub-period label, or None."""
+    t = (text or "").strip()
+    for rx, span in ((_HDR_QUARTER, 3), (_HDR_SEMESTER, 6)):
+        m = rx.match(t)
+        if m:
+            k, y = int(m.group(1)), int(m.group(2))
+            return (y + 2000 if y < 100 else y, span * (k - 1) + 1, span * k)
+    m = _HDR_NMONTHS.match(t)
+    if m and 1 <= int(m.group(1)) <= 12:
+        y = int(m.group(2))
+        return (y + 2000 if y < 100 else y, 1, int(m.group(1)))
+    return None
+
+
+def _sub_label(toks, i):
+    """(item, words used) of a sub-period label starting at word i — one word, or 2-3 adjacent ones
+    («2º Trim. 2025»: then its year is no year item of its own) — else (None, 0)."""
+    for k in (3, 2, 1):
+        part = toks[i:i + k]
+        if len(part) < k or any(part[j + 1]["coordinates"]["x_min"] - part[j]["coordinates"]["x_max"] > HEADER_SUB_GAP
+                                for j in range(k - 1)):
+            continue
+        sp = _sub_period("".join(t["word"].strip() for t in part))
+        if sp:
+            box = None
+            for t in part:
+                box = _union(box, t["coordinates"])
+            return ({"kind": "sub", "year": sp[0], "m_start": sp[1], "m_end": sp[2], "box": box,
+                     "text": " ".join(t["word"].strip() for t in part)}, k)
+    return None, 0
+
+
+def _ytd_months(closing, duration_range):
+    """Months of the period N: the DURATION range, else the calendar year to the closing month. A fiscal year
+    starting in another month (Raízen: April) only makes this SHORTER for a closing before December — then a
+    quarter is no longer «shorter than N» and stays OTHER (nothing becomes AMOUNT_N-2 by mistake)."""
+    if duration_range:
+        (y1, m1, _d1), (y2, m2, _d2) = duration_range
+        return (y2 - y1) * 12 + m2 - m1 + 1
+    return closing[1]
 _HDR_RANGE_JOIN = {"à", "a", "até", "ate", "-", "–", "—"}
 _HDR_SENTENCE_WORD = re.compile(r"^[a-zà-ÿ][a-zà-ÿ]+[.,:;]?$")   # «de», «dezembro», «segue:» — not «à» / «a»
 
@@ -646,6 +717,26 @@ def _header_period(item, closing, duration_range):
                     return "AMOUNT_N-2" if span[0] > ref[0] else "OTHER"
             return "AMOUNT_N-2" if span[1] < duration_range[1] else "OTHER"
         item = {"kind": "date", "date": item["end"]}          # no period range in the metadata: by the end date
+    if item["kind"] == "sub":
+        # a quarter / semester / n-months label next to the year-to-date columns of the SAME header line (a date,
+        # a month, a year — `mixed`): a period SHORTER than N ending by the closing date is a sub-period of N / N-1
+        # -> AMOUNT_N-2, never exported (user decision 2026-12-07, D1: Braskem «2ºTrim.2025 | 2ºTrim.2024 | Jun/25
+        # | Jun/24» — N / N-1 = the half-year). Otherwise OTHER, the tag stands: a header of such labels only (a
+        # quarterly DRE «1T26 | 1T25», a release table) works as before, and a label as long as N («1S25» next to
+        # «2024», Unipar p32) is no sub-period
+        if item.get("mixed") and item["m_end"] - item["m_start"] + 1 < _ytd_months(closing, duration_range) \
+                and (item["year"], item["m_end"]) <= (closing[0], closing[1]):
+            return "AMOUNT_N-2"
+        return "OTHER"
+    if item["kind"] == "month":
+        # «Jun/25» = the month of the closing date; compared as (year, month), so a February closing of a leap
+        # year (29/02 against 28/02 one year earlier) is still the same month
+        ym, cym = (item["year"], item["month"]), (closing[0], closing[1])
+        if ym == cym:
+            return "AMOUNT_N"
+        if ym == (closing[0] - 1, closing[1]) or ym == (closing[0] - 1, 12):
+            return "AMOUNT_N-1"      # the same month one year earlier, or the previous year-end (interim balance)
+        return "AMOUNT_N-2" if ym < cym else "OTHER"
     if item["kind"] == "date":
         d = item["date"]
         if d == closing:
@@ -669,12 +760,19 @@ def _duration_range(metadata):
 
 
 def _header_items(line_tokens):
-    """The dated items of one printed header line: single dates, years and ranges «d1 à d2»."""
+    """The dated items of one printed header line: single dates, months («Jun/25»), years, ranges «d1 à d2»
+    and sub-period labels («2ºTrim.2025», «2T25», «1S25», «06M25» — `mixed` when the line also prints one of
+    the others: the year-to-date columns)."""
     toks = sorted(line_tokens, key=lambda t: t["coordinates"]["x_min"])
     items, i = [], 0
     while i < len(toks):
         w = toks[i]["word"].strip()
         b = toks[i]["coordinates"]
+        sub, k = _sub_label(toks, i)
+        if sub:
+            items.append(sub)
+            i += k
+            continue
         m = _HDR_DATE.search(w)
         if m:
             d1 = (int(m.group(3)), int(m.group(2)), int(m.group(1)))
@@ -692,9 +790,16 @@ def _header_items(line_tokens):
             items.append({"kind": "date", "date": d1, "box": b, "text": w})
         else:
             my = _HDR_YEAR.match(w)
+            mo = None if my else _month_year(w)
             if my:
                 items.append({"kind": "year", "year": int(my.group(1)), "box": b, "text": w})
+            elif mo:
+                items.append({"kind": "month", "year": mo[0], "month": mo[1], "box": b, "text": w})
         i += 1
+    if any(it["kind"] != "sub" for it in items):
+        for it in items:
+            if it["kind"] == "sub":
+                it["mixed"] = True
     return items
 
 
@@ -733,11 +838,30 @@ def _line_assignment(items, spans, closing, duration_range):
         if len(ks) == 1 and len(cover[ks[0]]) == 1:
             assign[j] = (periods[ks[0]], items[ks[0]]["text"])
     if len(assign) != len(spans):
-        # the header must name EVERY figure column of its table: a «2024 | 2023» line over two columns of a
-        # matrix of provision types (Nissan p38: Tributárias | Cível | Trabalhista | Consumidores | Total) is
-        # not that table's header
-        return None
+        # header items printed tight (Braskem 4316809 p3, manual test 2026-12-07 T1: «2ºTrim.2025» 0.646-0.716
+        # and «2ºTrim.2024» 0.722-0.791, 0.006 apart: the column ending at 0.716 stood within the margin of both,
+        # so the whole line was rejected) -> right-aligned figures under right-aligned items, matched by the
+        # RIGHT EDGE, one item per column and one column per item
+        assign = _right_edge_assignment(items, spans, periods)
+        if assign is None:
+            # the header must name EVERY figure column of its table: a «2024 | 2023» line over two columns of a
+            # matrix of provision types (Nissan p38: Tributárias | Cível | Trabalhista | Consumidores | Total) is
+            # not that table's header
+            return None
     return assign, [k for k in range(len(items)) if not cover[k]]
+
+
+def _right_edge_assignment(items, spans, periods):
+    """{band index: (period, header text)} when every band's right edge has exactly ONE header item ending
+    within HEADER_X_MARGIN of it and no item serves two bands, else None."""
+    assign, used = {}, set()
+    for j, (_lo, hi) in enumerate(spans):
+        ks = [k for k, it in enumerate(items) if abs(it["box"]["x_max"] - hi) <= HEADER_X_MARGIN]
+        if len(ks) != 1 or ks[0] in used:
+            return None
+        used.add(ks[0])
+        assign[j] = (periods[ks[0]], items[ks[0]]["text"])
+    return assign
 
 
 def apply_header_periods(rows, words, metadata, report, S):
@@ -773,7 +897,7 @@ def apply_header_periods(rows, words, metadata, report, S):
         tokens = [t for t in (words[page - 1] or []) if t.get("coordinates") and (t.get("word") or "").strip()]
         # header candidates: printed dates / years that are neither an extracted figure nor part of a name
         cand = [t for t in tokens
-                if (_HDR_DATE.search(t["word"]) or _HDR_YEAR.match(t["word"].strip()))
+                if (_HDR_DATE.search(t["word"]) or _HDR_YEAR.match(t["word"].strip()) or _month_year(t["word"]))
                 and not any(_same_spot(t["coordinates"], a["loc"]) for a in figures)
                 and not any(_same_spot(t["coordinates"], nb) for nb in name_boxes)]
         if not cand:

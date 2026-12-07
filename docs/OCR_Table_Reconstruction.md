@@ -248,7 +248,9 @@ On the reference sample: `CLOSING_DATE = "2025"`, `DURATION = "31 de março de 2
 > `normalized_months` when it states a date range (`01/01/2025 à 30/06/2025` → 6). With the optional
 > words layer, a missing Serasa `DURATION` comes from its «Observações» (`COMPREENDE 09 MES(ES)`).
 >
-> **Added by the audit fixes (2026-11-04, P14):** a month-year closing date (`"12.2024"`) → the last day of
+> **Added by the audit fixes (2026-11-04, P14):** a month-year closing date (`"12.2024"`; since 2026-12-07
+> also a month name and its year, `"Jun/25"` / `"Dezembro/2024"` — Braskem 4316809, read by the frame grammar
+> `parse_frame_date`, which reads the same form in the header-zone frames) → the last day of
 > that month; `normalized_months` also from an explicit count («09 meses», «nove meses», «trimestre»,
 > «semestre») or from two dates with the **same day and month one year apart** («31 de dezembro de 2024 e
 > 2023», «… e 31 de dezembro de 2023» = the annual comparison → 12). A single date («31 DE DEZEMBRO DE 2023»)
@@ -388,7 +390,9 @@ The output is a single JSON object with two top-level keys: `metadata` and `stat
 | `period` | string | `AMOUNT_N` (current) or `AMOUNT_N-1` (prior) — from the source `label`, corrected by the column grid (Step 2c), set by the header zone (Step 2c') or, outside the zones, by the column's printed header (Step 2c'', words layer); `AMOUNT_N-2` = the older column of a three-column balance (Step 2d, never exported). |
 | `value` | string | The figure in Brazilian notation (e.g. `"6.886.721"`, `"(106.057.746)"`) — as recognized unless a rewrite below applies. |
 | `period_corrected` / `period_src` | bool / string | Only when Step 2c / 2c' / 2c'' / 2d overrode the provider's tag; `period_src` = the original tag. |
-| `period_header` | string | Only when Step 2c'' set the period: the column-header text that proved it («2025», «31/12/2024», «01/01/2025 à 30/06/2025»). |
+| `period_header` | string | Only when Step 2c'' set the period: the column-header text that proved it («2025», «31/12/2024», «Jun/25», «2ºTrim.2025», «01/01/2025 à 30/06/2025»). |
+| `period_conflict` | string | Only when Step 2e found the figure in a SECOND column of the same perspective and period of its table: the reason in words. The line carries `needs_review`; the figure is written only when its line has no other figure for that column. |
+| `period_conflict_proof` | string / null | With `period_conflict`: what proves the kept column — `frame` (under the closing-date frame), `majority` (≥ 2× the figures), `null` (none: every such column is flagged). A `sbs_fields` value whose line shows the kept figure next to a flagged one is in doubt unless the proof is `frame` (`selection.cell_doubt`). |
 | `account_type_corrected` / `account_type_src` | bool / string \| null | Only when the header zone (Step 2c') gave another perspective than the pair rule would; `account_type_src` = the pair rule's perspective. |
 | `value_raw` | string | Only when `value` was rewritten: US notation, a debit/credit suffix (Step 5), a sign or dash repair (Step 5b) — the token exactly as recognized. |
 | `sign_corrected` / `dash_corrected`, `proof` | bool / string | Step 5b repaired a lost minus / a dash read as «1»; `proof` = the equation (e.g. `6.01.02 = Σ 6.01.02.xx`, `subtotal 'Total do patrimônio líquido'`). |
@@ -450,12 +454,13 @@ flowchart TD
 | 11 | Step 4d — header lines returned as figures | `tag_non_figure_lines` |
 | 12 | Step 4e — DRA / DMPL / DVA rows (ITR) | `tag_other_statements` |
 | 13 | number format, **unit from centavos** | `detect_number_format`, `infer_unit_from_cents` |
-| 14 | *optional* words recovery (its grid takes the header-zone columns) | `words_recovery.recover` |
-| 15 | Step 4c — Serasa statement zone | `tag_serasa_analysis` |
-| 16 | Step 3 — `ACCOUNT_TYPE` headers | `build_account_headers` |
-| 17 | Step 5 — assembly (zone / pair perspectives, **D/C suffixes**, US notation, flags) | `build_output` |
-| 18 | **Step 5b — sign / dash proof** | `sign_proof.repair` |
-| 19 | document type (then Stage 3, `sbs_fields`) | `detect_doc_type` |
+| 14 | Step 3 — `ACCOUNT_TYPE` headers | `build_account_headers` |
+| 15 | *optional* words recovery (its grid takes the header-zone columns) | `words_recovery.recover` |
+| 16 | **Step 2e — two columns of one table, perspective and period** (safety net, flags only, primary / CVM form pages; 2026-12-07) | `flag_period_conflicts` |
+| 17 | Step 4c — Serasa statement zone | `tag_serasa_analysis` |
+| 18 | Step 5 — assembly (zone / pair perspectives, **D/C suffixes**, US notation, flags) | `build_output` |
+| 19 | **Step 5b — sign / dash proof** | `sign_proof.repair` |
+| 20 | document type (then Stage 3, `sbs_fields`) | `detect_doc_type` |
 
 ### Step 1 — Build row anchors (`build_row_anchors`)
 
@@ -603,15 +608,29 @@ without zones, all 19 ALUBAR errors reached the Excel.
 1. Header items are read from the words layer over the panel's figure area:
    - dates `31/12/2024`, `C-30/09/2024`;
    - years `2025`;
-   - ranges `01/01/2025 à 30/06/2025`.
+   - months `Jun/25`, `Dez/24`, `Dezembro/2024` (since 2026-12-07);
+   - ranges `01/01/2025 à 30/06/2025`;
+   - sub-period labels (since 2026-12-07): a quarter `2ºTrim.2025` / `2T25` / `1Tri/23` / `4T24`, a semester
+     `1S25`, n months `06M25` — one word, or 2–3 adjacent words («2º Trim. 2025», at most 0.01 apart; then its
+     year is no year item of its own). Calendar months: quarter q = months 3q−2..3q, semester s = 6s−5..6s.
 2. Each item gets a period, compared with the metadata:
 
    | Header item | Period |
    |---|---|
-   | = closing date / closing year / DURATION range | N |
-   | the same day one year earlier, the previous year-end (interim balance, Serasa B), the range one year earlier | N-1 |
+   | = closing date / closing year / closing month / DURATION range | N |
+   | the same day / month one year earlier, the previous year-end (interim balance, Serasa B), the range one year earlier | N-1 |
    | proven to be neither: an older date / year (the Antepenúltimo column of a CVM DFP form, Serasa A), the `01/01` opening balance, a quarter or another sub-period of N / N-1 | `AMOUNT_N-2` — never exported (since 2026-11-12) |
+   | a sub-period label SHORTER than N, ending by the closing date, on a header line that also prints a date / month / year (the year-to-date columns) | `AMOUNT_N-2` (user decision 2026-12-07, D1) |
+   | a sub-period label anywhere else (a header of such labels only, «1T26 \| 1T25»; a label as long as N, «1S25» next to «2024») | OTHER — left unchanged, as before |
    | unclear: a date / year after the closing date, a range longer than the DURATION ending with it | OTHER — left unchanged |
+
+   Why months and sub-periods (Braskem 4316809, manual test 2026-12-07, T1): the interim DRE prints
+   «2ºTrim.2025 | 2ºTrim.2024 | Jun/25 | Jun/24» (quarter, then half-year). Neither «Jun/25» nor «2ºTrim.2025»
+   was read anywhere — the CLOSING_DATE «Jun/25» gave no closing date at all, so the zones and this step were off
+   for the whole document; reciTAL tagged 4 quarter figures N, the words grid took the quarter column for an N
+   column and wrote 15 more quarter figures into lines that had their N. Turnover N came out 17.857 (quarter)
+   instead of 37.317 (half-year), 8 `sbs_fields` wrong without review. N / N-1 of such a statement = the
+   year-to-date pair (D1).
 
    Why the N-2 row (COBASI DFP form, audit 2026-11-12): agent 6051 extracted the 2024 column as N and the 2022
    column as N-1 of every three-year form, the 2023 one not at all. The header proved the tagged column was
@@ -630,6 +649,14 @@ without zones, all 19 ALUBAR errors reached the Excel.
 5. Every figure column of that table must stand under exactly one item, else nothing is resolved:
    - a «2024 | 2023» line over 2 of the 5 columns of a matrix;
    - an item over two columns.
+
+   «Under» = x-overlap with a margin of 0.012. When items are printed so tight that a column stands within the
+   margin of two of them, the column is matched by its RIGHT EDGE instead (right-aligned figures under
+   right-aligned items: |item x_max − column x_max| ≤ 0.012, one item per column and one column per item, else
+   nothing — since 2026-12-07). Braskem p3: «2ºTrim.2025» 0.646–0.716 and «2ºTrim.2024» 0.722–0.791 stand
+   0.006 apart, and the whole line used to be rejected; 1Q26 note pages p32 / p49 / p56 / p66 («31/03/2026 |
+   31/12/2025» printed tight) were the same case — 116 wrong cells there before, 2 after (both on lines the
+   step does not touch).
 6. Every figure of the table outside a zone takes its column's period. Zone figures are never changed; the
    step only counts `header_zone_agree` / `header_zone_conflict`.
 7. An N / N-1 header item that stands over NO extracted column is a printed column the extraction lost
@@ -703,6 +730,52 @@ page whose codes are mostly 4 / 5 / 7, and any row with such a code, gets `other
 (`DRA` / `DMPL` / `DVA`): kept, never labelled, never exported. In the wrapped-name merge (step 4b) an
 ALL-CAPS continuation starting with the conjunction «E» counts as a continuation (ALUBAR p7
 «… IMPOSTO DE RENDA» / «E CONTRIBUIÇÃO SOCIAL»).
+
+### Step 2e — Two columns of one table, perspective and period (`flag_period_conflicts`) — safety net
+
+Runs after the header steps (2c' / 2c'' / 2d), the Step-3 headers and the words recovery, right before the
+Serasa zone and the assembly, in both modes (manual test 2026-12-07, Braskem 4316809, T1 / T2; user decision D2).
+
+**Why.** Where the column header is not read — the words-free fallback, or a header step 2c'' cannot read — one
+table could carry two columns with the same perspective and period, and nothing told them apart. Braskem p3
+(«2ºTrim.2025 | 2ºTrim.2024 | Jun/25 | Jun/24», one Consolidado table): reciTAL tagged 4 figures of the quarter
+column `AMOUNT_N`, the half-year column under the CLOSING_DATE frame «Jun/25» held the other 17 N figures. With
+words the grid took the quarter column for an N column (≥ 3 figures, all N) and wrote 15 more quarter figures
+into lines that already had their N, the left one shown; without words the 4 quarter figures stood as N,
+silently.
+
+**Rule — flags only, a period is never changed.**
+0. Only on the pages where a primary statement is printed: a Stage-2 `PRIMARY:*` page or a CVM form page (lines
+   with account codes). A primary statement prints ONE column per perspective and period; a note prints several
+   measures side by side (segments, the movement of a balance, notional | fair value).
+1. Per page panel, the typed figures (Controladora / Consolidado) tagged N or N-1 are clustered into
+   right-aligned columns (x_max gap ≤ 0.02, ≥ 3 figures, ≥ 0.9 of them on one perspective and period).
+2. One table = columns linked by a shared line; stacked tables of a page stay apart.
+3. Two or more columns of one table with the same perspective and period: the column under a CLOSING_DATE frame
+   of the closing date (N only) is the column; else the one with ≥ 2× the figures of every other; else none.
+4. Every figure of the other column(s) carries `period_conflict` — the reason in words, e.g. «a second
+   Consolidado AMOUNT_N column in this table (x 0.716); AMOUNT_N is the column at x 0.866, under the
+   closing-date header «Jun/25»» — and its line `needs_review` (`rows.period_conflict`).
+5. Words figures take part: a figure the words grid wrote into such a column is a figure of that column and is
+   flagged with it (the grid itself is not changed).
+6. Downstream: `selection.pick_cells` writes the figure of the kept column when a line has both; `sign_proof`
+   leaves the flagged figures out of its equations; a `sbs_fields` value taken from a flagged figure, or from a
+   line with two figures for one column, is flagged too (`selection.cell_doubt`).
+
+Typed columns only, like the «two figures for one column» flag of Step 5: a document without perspectives prints
+such column pairs on purpose (Grupo Moreno p6 «9 meses | 9 meses | 3 meses | 3 meses»: the left pair is shown,
+rightly — flagging it would turn 34 correct lines red).
+
+**Why flags and not a period «by exclusion».** If reciTAL lost the frame of the other perspective, a re-dated
+column would lose its whole data; a flag keeps every figure and points the reviewer at it (D2).
+
+**Why only primary / form pages, and why after the words.** Measured first on every page and before the words
+recovery, with the flagged figures kept out of the words grid's vote: ~1.400 figures of note tables on 13 documents
+were flagged, nearly all wrongly (a segment note, audit 3897364 p55; a deferred-tax movement, COBASI p89), and the
+words grid lost ~250 correct cells on those notes (Raízen p51 derivatives: notional | fair value, N | N-1 each).
+Gated and run after the words: on the 22 corpus PDFs + 21 audit documents (both modes) the flags fall on exactly two
+places, both right — Braskem p3 words-free (4 exported lines) and COBASI p8 words-free (the Individual DFC form: the
+2023 column tagged N next to 2024; not exported, the document is shown Consolidado). Every other output is identical.
 
 ### OCR words recovery (`words_recovery.recover`) — on by default
 

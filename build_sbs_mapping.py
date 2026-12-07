@@ -233,6 +233,10 @@ EXTRA_ALIASES = {
         "resultado antes das receitas e despesas financeiras",
         "resultado operacional antes do resultado financeiro",
         "lucro operacional antes do resultado financeiro",
+        # Braskem 4316809 p3 (manual test 2026-12-07, T5): «Resultado antes das despesas financeiras líquidas e
+        # impostos» — without «receitas» the captions above miss it; printed before the financial result (EBIT)
+        "resultado antes das despesas financeiras liquidas e impostos",
+        "lucro antes das despesas financeiras liquidas e impostos",
     ],
     # 'Lucro operacional bruto' = gross profit (the 'bruto' token is foreign to the bare
     # 'lucro operacional' EBIT alias, so the line stayed unlabelled: MBP p11, Nissan p8).
@@ -336,6 +340,11 @@ EXTRA_ALIASES = {
         "aquisicoes de intangivel",
         "aquisicoes de imobilizado e intangivel",
         "aquisicoes de ativo imobilizado",
+        # Braskem 4316809 p8 (manual test 2026-12-07, T5): «Adições ao imobilizado e intangível»
+        "adicoes ao imobilizado e intangivel",
+        "adicoes ao imobilizado e ao intangivel",
+        "adicoes ao imobilizado",
+        "adicoes ao intangivel",
     ],
     # depreciation: «… e Exaustão» (WEG 6.01.01.02), «… do imobilizado e intangível» (ZAMP 6.01.01.02),
     # bio-asset amortisation (São Salvador p25 — counted, user decision 2026-11-04)
@@ -369,6 +378,9 @@ EXTRA_ALIASES = {
         # the same caption WITHOUT «líquido» (ALUBAR p10 «FLUXO DE CAIXA PROVENIENTE DAS (UTILIZADO NAS)
         # ATIVIDADES DE INVESTIMENTO», audit 6051 2026-11-12, A3)
         "fluxo de caixa proveniente das utilizado nas atividades de investimento",
+        # Braskem 4316809 p8 (manual test 2026-12-07, T5): «Utilização de caixa em atividades de investimentos»
+        "utilizacao de caixa em atividades de investimentos",
+        "utilizacao de caixa nas atividades de investimentos",
     ],
     # stock: the company's OWN inventory (Benoit p1 «ESTOQUES PRÓPRIO»; «DE TERCEIROS» = goods held
     # for third parties, booked against an equal liability)
@@ -395,6 +407,9 @@ EXTRA_ALIASES = {
         "emprestimos socios",
                 "mutuos socios",
         "titulos emitidos",
+        # Braskem 4316809 p2 (manual test 2026-12-07, T5): current AND non-current «Financiamentos e debêntures»
+        # (also in the debt twin group's shared list)
+        "financiamentos e debentures",
     ],
     # interestIncomeAndSimilarAmount: financial income (receitas financeiras).
     "interestIncomeAndSimilarAmount": [
@@ -435,6 +450,9 @@ EXTRA_ALIASES = {
         "provisoes para demandas judiciais",
         "provisao para processos judiciais",
         "provisoes para processos judiciais",
+        # Braskem 4316809 p2 (manual test 2026-12-07, T5): «Provisões judiciais» (lawsuits, IAS 37)
+        "provisoes judiciais",
+        "provisao judicial",
         "contingencias",
         "contingencias lp",
         # decommissioning / environmental restoration
@@ -511,7 +529,21 @@ AMBIGUITY_GROUPS = [
             # non-current loans line; an ST alias only (labels_OLD.yaml), so without it here the
             # non-current line was taken as short-term (ST = ST + LT, LT empty)
             "emprestimos financiamentos e debentures",
+            # Braskem 4316809 p2 (manual test 2026-12-07, T5)
+            "financiamentos e debentures",
         ],
+        # A liabilities line whose caption STARTS with «Financiamento(s)» and matches no field is a loan from a
+        # bank (user decision 2026-12-07, T5: «все кредиты и займы от банков, где есть слово Financiamentos») —
+        # «Financiamentos Braskem Idesa» (a subsidiary's project finance). Current / non-current as for a shared
+        # caption (qualifier -> code -> section). NOT a loan (user decision): a lease («Financiamento por
+        # arrendamento», 3897366 / 3955281 — #32), a related party, a supplier finance («risco sacado»), a tax
+        # instalment («Financiamento de tributos») — any word of `prefix_exclude` in the caption. (Loans from the
+        # partners stay loans, #21: «sócios» is not excluded.)
+        "shared_prefixes": ["financiamento", "financiamentos"],
+        "prefix_exclude": ["arrendamento", "arrendamentos", "relacionada", "relacionadas", "ligada", "ligadas",
+                           "coligada", "coligadas", "controlada", "controladas", "controladora", "controladoras",
+                           "fornecedor", "fornecedores", "sacado", "tributo", "tributos", "imposto", "impostos",
+                           "fiscal", "fiscais"],
     },
     {
         "name": "securities",
@@ -928,13 +960,18 @@ def main():
                 print(f"!! ambiguity group {g['name']!r} references unknown "
                       f"field {twin!r}", file=sys.stderr)
                 sys.exit(1)
-        ambiguity_groups.append({
+        entry = {
             "name": g["name"],
             "scope": g["scope"],
             "current": g["current"],
             "noncurrent": g["noncurrent"],
             "shared_aliases_normalized": shared_norm,
-        })
+        }
+        if g.get("shared_prefixes"):
+            entry["shared_prefixes_normalized"] = sorted({normalize(a) for a in g["shared_prefixes"] if normalize(a)})
+            entry["prefix_exclude_normalized"] = sorted({normalize(a) for a in g.get("prefix_exclude", [])
+                                                         if normalize(a)})
+        ambiguity_groups.append(entry)
 
     result = {
         "schema_version": "2.0",

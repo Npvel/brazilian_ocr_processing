@@ -218,7 +218,10 @@ disturbing that well-defined 4-column logic.
   in words in the 7th column «Review» (`selection.review_reason`, shared with Streamlit): a failing
   equation (`arith_review`), «figures of two side-by-side panels merged on one line» (`xband_mixed`),
   «two figures for one column (…): the first is shown», «SBS field chosen between … / not resolved: …»
-  (twin captions), «SBS label withdrawn (…)», the Stage-3 `sbs_review_reason`. A legend note under the
+  (twin captions), «SBS label withdrawn (…)», the Stage-3 `sbs_review_reason`; since 2026-12-07 (manual test,
+  Braskem 4316809) the Stage-1 step 2e reason — «a second Consolidado AMOUNT_N column in this table (x 0.716);
+  AMOUNT_N is the column at x 0.866, under the closing-date header «Jun/25»» — and, when the line also holds the
+  kept column's figure, «two figures for one column (…): the one of the kept column is shown». A legend note under the
   sheet explains the colour. Before, a flagged line looked like any other one (Cibra on agent 6051 before
   the header zones: two Consolidado N-1 figures in one cash-flow line, the first shown silently).
 - **Sheet `sbs_fields`** — the SBS contract: ONE value per SBS field and period (`output["sbs_fields"]`,

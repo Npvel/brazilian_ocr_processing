@@ -59,6 +59,7 @@ CLI (post-process an existing structured_output without re-running Stage 1):
 import argparse
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 
@@ -238,6 +239,10 @@ def load_mapping(path=MAPPING_PATH):
             "current": g["current"],
             "noncurrent": g["noncurrent"],
             "shared": set(g.get("shared_aliases_normalized", [])),
+            # caption prefixes of the group (debt: «Financiamento(s) …», user decision 2026-12-07) and the words
+            # that keep a prefixed caption out of it (leases, related parties, …)
+            "prefixes": set(g.get("shared_prefixes_normalized", [])),
+            "prefix_exclude": set(g.get("prefix_exclude_normalized", [])),
         }
         twin_fields.add(g["current"])
         twin_fields.add(g["noncurrent"])
@@ -415,11 +420,25 @@ _EQUITY_KEYWORDS = (
     "resultado do exercicio", "ajustes de exercicios anteriores",
     "distribuicao de lucros", "dividendos distribuidos", "dividendos propostos",
     "lucro liquido do exercicio", "prejuizo do exercicio",
+    # Equity lines of the IFRS templates (manual test 2026-12-07, T4 — Braskem 4316809 p2: the unnamed equity total
+    # (3.258) failed the all-equity test on «Ágio na aquisição de controlada sob controle comum», «Outros resultados
+    # abrangentes» and «Participação de acionistas não controladores em controladas» and took the NON-CURRENT
+    # total). Phrases found in the liabilities of the 22 + 21 documents: OCI (8 documents), capital-transaction
+    # goodwill, share premium / issue costs, the equity subtotal «Total atribuível aos acionistas …»
+    "outros resultados abrangentes", "agio na aquisicao de controlada",
+    "transacao de capital", "transacoes de capital", "emissao de acoes",
+    "total atribuivel aos acionistas",
+)
+# «Participação(ões) de / dos (acionistas) não controladores» — the minority interests inside equity; NOT a bare
+# «acionistas não controladores»: «Dividendos a pagar a acionistas não controladores» is a current liability, and
+# «Mútuo de acionista não controlador» a loan from one (Braskem 4316809, not equity)
+_EQUITY_PATTERNS = (
+    re.compile(r"\bparticipac(?:ao|oes) (?:de|dos) (?:acionistas )?nao controlador"),
 )
 
 
 def _is_equity_label(label_norm):
-    return any(kw in label_norm for kw in _EQUITY_KEYWORDS)
+    return any(kw in label_norm for kw in _EQUITY_KEYWORDS) or any(p.search(label_norm) for p in _EQUITY_PATTERNS)
 
 
 def _is_small_span(rows):
@@ -1235,12 +1254,25 @@ def _stage_twin_section(rows, stmt_name, mapping, match_cfg, sections, stats,
             if hit_fields & {g["current"], g["noncurrent"]} and shared_match(g, label):
                 twin_group = g
                 break
+        by_prefix = False
+        if twin_group is None and not hits and not row.get("sbs_label"):
+            # a caption matching NO field that starts with a prefix of the group — «Financiamentos Braskem Idesa»
+            # (manual test 2026-12-07, T5: user decision, every «Financiamento(s) …» line of the liabilities is a
+            # loan) — unless a word of the caption keeps it out (a lease, a related party, a tax instalment, …)
+            toks = normalize(label).split()
+            for g in groups_here:
+                if (toks and toks[0] in g["prefixes"] and not set(toks) & g["prefix_exclude"]
+                        and any(parse_amount(c.get("value")) is not None for c in row.get("columns", []))):
+                    twin_group, by_prefix = g, True
+                    break
         if twin_group is None:
             continue
 
         qual = _section_qualifier(normalize(label))
         decided, method, reason = _resolve_twin(
             twin_group, qual, row.get("code"), sections[idx])
+        if by_prefix and decided is None:
+            continue          # a prefixed caption with no section to tell current from non-current: left alone
         row["sbs_review_reason"] = reason
         if decided is None:
             row["sbs_label"] = None
@@ -1252,6 +1284,10 @@ def _stage_twin_section(rows, stmt_name, mapping, match_cfg, sections, stats,
         else:
             row["sbs_label"] = decided
             row["sbs_match_method"] = method
+            if by_prefix:
+                row["sbs_match_source"] = "prefix"
+                row.pop("sbs_match_score", None)
+                stats["twin_by_prefix"] += 1
             fsc = scope_of.get(decided)
             row["sbs_scope"] = "in_scope" if (fsc is None or fsc == stmt_name) else "cross_scope"
             # Deterministic positional resolution on a SERASA-shape bucket is not a guess: the tie of the

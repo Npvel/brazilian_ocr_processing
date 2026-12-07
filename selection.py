@@ -118,22 +118,55 @@ def pick_cells(columns, doc_type, cons_only=None):
     dicts, or None. Honors the Consolidado-only rule; maps by `period`, not position
     (provider dumps reverse the column order). `cons_only` = the document-level
     decision (consolidado_filter); when omitted, the doc-type default applies.
+    A cell flagged `period_conflict` (Stage-1 step 2e: it stands in a second column of the same
+    perspective and period of its table) is written only when the row has no other cell for that
+    column (Braskem 4316809 p3: the half-year N under the closing-date frame, not the quarter).
     """
     if cons_only is None:
         cons_only = _consolidado_only(doc_type)
     n_cell = nm1_cell = None
-    for c in columns:
-        at = (c.get("account_type") or "").lower()
-        if cons_only and not at.startswith("consolidad"):
-            continue
-        if to_number(c.get("value")) is None:
-            continue
-        period = c.get("period")
-        if period == "AMOUNT_N" and n_cell is None:
-            n_cell = c
-        elif period == "AMOUNT_N-1" and nm1_cell is None:
-            nm1_cell = c
+    for conflict_pass in (False, True):
+        for c in columns:
+            if bool(c.get("period_conflict")) != conflict_pass:
+                continue
+            at = (c.get("account_type") or "").lower()
+            if cons_only and not at.startswith("consolidad"):
+                continue
+            if to_number(c.get("value")) is None:
+                continue
+            period = c.get("period")
+            if period == "AMOUNT_N" and n_cell is None:
+                n_cell = c
+            elif period == "AMOUNT_N-1" and nm1_cell is None:
+                nm1_cell = c
     return nm1_cell, n_cell
+
+
+def cell_doubt(row, period, doc_type, cons_only=None):
+    """Why the figure written for `period` ('AMOUNT_N' / 'AMOUNT_N-1') may not be that column's, or None:
+    it stands in a second column of the same perspective and period (`period_conflict`, Stage-1 step 2e),
+    or another figure of the row claims the same column («two figures for one column»). A flagged figure
+    next to the figure of the kept column is no doubt when the closing-date frame proves the kept column
+    (`period_conflict_proof` = "frame"): the kept one is written. Read by sbs_fields: a field valued from such
+    a figure is flagged (manual test 2026-12-07, T1 — the row was red, the field taken from it was not)."""
+    nm1_cell, n_cell = pick_cells(row.get("columns", []), doc_type, cons_only)
+    cell = n_cell if period == "AMOUNT_N" else nm1_cell
+    if cell is None:
+        return None
+    if cell.get("period_conflict"):
+        return cell["period_conflict"]
+    at = cell.get("account_type")
+    if not at:
+        return None
+    same = [c for c in row.get("columns", []) if c is not cell and c.get("account_type") == at
+            and c.get("period") == period and to_number(c.get("value")) is not None]
+    if any(not c.get("period_conflict") for c in same):
+        return f"two figures for one column ({at} {period})"
+    weak = [c for c in same if c.get("period_conflict_proof") != "frame"]
+    if weak:
+        return (f"two figures for one column ({at} {period}): the shown one stands in the column kept by its share "
+                f"of the figures only — {weak[0]['period_conflict']}")
+    return None
 
 
 def pick_amounts(columns, doc_type, cons_only=None):
@@ -266,10 +299,20 @@ def review_reason(row):
     for c in row.get("columns", []):
         if c.get("account_type") and c.get("period"):
             k = (c["account_type"], c["period"])
-            per_slot[k] = per_slot.get(k, 0) + 1
-    twice = [f"{t} {p}" for (t, p), k in per_slot.items() if k > 1]
-    if twice:                                        # Stage 1: two cells claim one column
+            per_slot.setdefault(k, []).append(c)
+    twice, kept = [], []                             # Stage 1: two cells claim one column
+    for (t, p), cs in per_slot.items():
+        if len(cs) > 1:
+            # a flagged cell next to an unflagged one (step 2e): pick_cells writes the unflagged one
+            mixed = any(c.get("period_conflict") for c in cs) and not all(c.get("period_conflict") for c in cs)
+            (kept if mixed else twice).append(f"{t} {p}")
+    if twice:
         why.append("two figures for one column (" + ", ".join(twice) + "): the first is shown")
+    if kept:
+        why.append("two figures for one column (" + ", ".join(kept) + "): the one of the kept column is shown")
+    for c in row.get("columns", []):                 # Stage 1, step 2e: a second column of one perspective / period
+        if c.get("period_conflict"):
+            why.append(c["period_conflict"])
     if row.get("sbs_candidates"):                    # Stage 3: two candidate fields (e.g. current / non-current)
         cands = " / ".join(row["sbs_candidates"])
         why.append(f"SBS field chosen between {cands}" if row.get("sbs_label")

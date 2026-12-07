@@ -216,11 +216,23 @@ so adding a new pair needs no code change. Today there are two:
 
 | Group | Current twin | Non-current twin | Shared captions (examples) |
 |---|---|---|---|
-| **debt** (credits and loans) | `shortTermLiabilitiesAmount` | `longTermLiabilitiesAmount` | `empréstimos e financiamentos`, `empréstimos, financiamentos e debêntures` (ALUBAR p6, 2026-11-12), `debêntures`, `títulos emitidos`, `bancos com empréstimos`, `empréstimos e outras obrigações`, `empréstimos sócios / clientes`, `mútuos sócios` (títulos emitidos and the shareholder loans confirmed as loans by the user 2026-11-12, P11a) |
+| **debt** (credits and loans) | `shortTermLiabilitiesAmount` | `longTermLiabilitiesAmount` | `empréstimos e financiamentos`, `empréstimos, financiamentos e debêntures` (ALUBAR p6, 2026-11-12), `debêntures`, `títulos emitidos`, `bancos com empréstimos`, `empréstimos e outras obrigações`, `empréstimos sócios / clientes`, `mútuos sócios` (títulos emitidos and the shareholder loans confirmed as loans by the user 2026-11-12, P11a), `financiamentos e debêntures` (Braskem 4316809, 2026-12-07); + the **prefix** `financiamento(s) …` (below) |
 | **securities** | `cashAndSecuritiesAmount` | `financialAssetsAmount` | `títulos e valores mobiliários`, `aplicações financeiras`, `investimentos`, `tot investimentos` (Serasa), `aplicações financeiras avaliadas a valor justo através do resultado` (CVM 1.0x.0x.01) |
 
 A new loan / securities caption must be added to the field's aliases (`EXTRA_ALIASES`) **and** to the
 group's shared list (`AMBIGUITY_GROUPS`), otherwise it is taken as the current twin without resolution.
+
+**Caption prefixes (debt, user decision 2026-12-07, manual test T5).** A liabilities line that matches **no**
+field, has figures and whose caption **starts with** `financiamento` / `financiamentos` is a loan from a bank —
+«Financiamentos Braskem Idesa» (a subsidiary's project finance) — and enters the same resolution (qualifier →
+code → section; `sbs_match_source = "prefix"`). Without a section to decide it, the line is left alone (no label,
+no review). Kept out by any word of `prefix_exclude`: a lease (`arrendamento(s)` — «Financiamento por
+arrendamento», audit 3897366 / 3955281, #32), a related party (`relacionada(s)`, `ligada(s)`, `coligada(s)`,
+`controlada(s)`, `controladora(s)`), a supplier finance (`fornecedor(es)`, `sacado`), a tax instalment
+(`tributo(s)`, `imposto(s)`, `fiscal`, `fiscais`). Loans from the partners stay loans (#21). Declared as data
+(`shared_prefixes` / `prefix_exclude` → `shared_prefixes_normalized` / `prefix_exclude_normalized`). Not loans,
+whatever the wording (user 2026-12-07): «Mútuo de acionista não controlador» (related party), derivatives,
+«Contas a pagar a empresas ligadas»; «Evento geológico Alagoas» has no field.
 
 This is **not** a mere tie. For debt, the unqualified caption lives only in the short-term alias set;
 for securities, the merged STI aliases live under cash. So a naïve matcher would silently take the
@@ -282,7 +294,12 @@ Stage 1 keeps rows whose **name the OCR dropped** but whose ONLY_AMOUNT figures 
    - **Content (liabilities)** — if the feeding detail rows are **equity** items (`_EQUITY_KEYWORDS`:
      `capital social`, `reservas`, `lucros/prejuízos acumulados`, `patrimônio líquido`, `ações em
      tesouraria`, **`resultado do exercício`**, **`ajustes de exercícios anteriores`**, **`distribuição
-     de lucros`**, dividends, …), the subtotal is the equity total → `shareholdersFundsAmount`. ⚠️ The
+     de lucros`**, dividends, the IFRS lines `outros resultados abrangentes`, `ágio na aquisição de
+     controlada`, `… transação / transações de capital`, `… emissão de ações`, `total atribuível aos
+     acionistas …` and the pattern «participação(ões) de / dos (acionistas) não controladores» — added
+     2026-12-07, manual test T4: Braskem's unnamed equity total (3.258) took the NON-CURRENT total on three
+     of them — but NOT a bare «acionistas não controladores»: «Dividendos a pagar a acionistas não
+     controladores» is a liability), the subtotal is the equity total → `shareholdersFundsAmount`. ⚠️ The
      liabilities side has **three** blocks (current / non-current / **equity**), so a pure
      current-vs-non-current rule would wrongly tag the equity total as the non-current total —
      content detection prevents that. ⚠️ The content test demands **ALL** feeding rows be equity, so

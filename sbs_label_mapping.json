@@ -426,6 +426,8 @@
         "provisoes para demandas judiciais",
         "provisao para processos judiciais",
         "provisoes para processos judiciais",
+        "provisoes judiciais",
+        "provisao judicial",
         "contingencias",
         "contingencias lp",
         "provisoes para passivos ambientais e de desativacao",
@@ -609,7 +611,8 @@
         "emprestimos de socios",
         "emprestimos socios",
         "mutuos socios",
-        "titulos emitidos"
+        "titulos emitidos",
+        "financiamentos e debentures"
       ],
       "note": "emprestimos e financiamentos (circulante) — user mapping 2026-11-04: shortTermLiabilitiesAmount = short-term credits and loans."
     },
@@ -898,7 +901,9 @@
         "resultado antes do resultado financeiro imposto de renda e contribuicao social",
         "resultado antes do resultado financeiro e do imposto de renda e da contribuicao social",
         "lucro antes das receitas e despesas financeiras",
-        "resultado operacional antes do resultado financeiro"
+        "resultado operacional antes do resultado financeiro",
+        "resultado antes das despesas financeiras liquidas e impostos",
+        "lucro antes das despesas financeiras liquidas e impostos"
       ]
     },
     "ebitdaAmount": {
@@ -1276,7 +1281,9 @@
         "aquisicoes de imobilizado",
         "aquisicoes de intangivel",
         "aquisicoes de imobilizado e intangivel",
-        "aquisicoes de ativo imobilizado"
+        "aquisicoes de ativo imobilizado",
+        "adicoes ao imobilizado e intangivel",
+        "adicoes ao imobilizado e ao intangivel"
       ],
       "note": "aquisicao de imobilizado / intangivel."
     },
@@ -1312,7 +1319,9 @@
         "caixa liquido das atividades de investimentos",
         "fluxo de caixa liquido utilizado nas atividades de investimento",
         "fluxo de caixa liquido proveniente das utilizado nas atividades de investimento",
-        "fluxo de caixa proveniente das utilizado nas atividades de investimento"
+        "fluxo de caixa proveniente das utilizado nas atividades de investimento",
+        "utilizacao de caixa em atividades de investimentos",
+        "utilizacao de caixa nas atividades de investimentos"
       ],
       "note": "OVERRIDE: Indian label = 'No direct match', but Field Name = net cash from investing = CFI (caixa liquido das atividades de investimento). Verify."
     }
@@ -1358,8 +1367,36 @@
         "emprestimos socios",
         "emprestimos socios clientes",
         "financiamentos",
+        "financiamentos e debentures",
         "mutuos socios",
         "titulos emitidos"
+      ],
+      "shared_prefixes_normalized": [
+        "financiamento",
+        "financiamentos"
+      ],
+      "prefix_exclude_normalized": [
+        "arrendamento",
+        "arrendamentos",
+        "coligada",
+        "coligadas",
+        "controlada",
+        "controladas",
+        "controladora",
+        "controladoras",
+        "fiscais",
+        "fiscal",
+        "fornecedor",
+        "fornecedores",
+        "imposto",
+        "impostos",
+        "ligada",
+        "ligadas",
+        "relacionada",
+        "relacionadas",
+        "sacado",
+        "tributo",
+        "tributos"
       ]
     },
     {
@@ -1391,6 +1428,8 @@
     "adicao de imobilizado": "capitalExpenditureAmount",
     "adicoes ao ativo imobilizado": "capitalExpenditureAmount",
     "adicoes ao imobilizado": "capitalExpenditureAmount",
+    "adicoes ao imobilizado e ao intangivel": "capitalExpenditureAmount",
+    "adicoes ao imobilizado e intangivel": "capitalExpenditureAmount",
     "adicoes ao intangivel": "capitalExpenditureAmount",
     "almoxarifado": "stockAmount",
     "amortizacao de ativos biologicos": "depreciationAmount",
@@ -1612,6 +1651,7 @@
     "financiamentos curto prazo": "shortTermLiabilitiesAmount",
     "financiamentos de curto prazo": "shortTermLiabilitiesAmount",
     "financiamentos de longo prazo": "longTermLiabilitiesAmount",
+    "financiamentos e debentures": "shortTermLiabilitiesAmount",
     "financiamentos nao circulante": "longTermLiabilitiesAmount",
     "fluxo de caixa das atividades de investimento": "netCashInvestmentAmount",
     "fluxo de caixa das atividades operacionais": "operatingCashFlowAmount",
@@ -1666,6 +1706,7 @@
     "ir e contribuicao social diferidos": "incomeTaxExpenseRefundAmount",
     "linhas de credito de curto prazo": "shortTermLiabilitiesAmount",
     "linhas de credito de longo prazo": "longTermLiabilitiesAmount",
+    "lucro antes das despesas financeiras liquidas e impostos": "operatingProfitAmount",
     "lucro antes das receitas despesas financeiras liquidas e impostos": "operatingProfitAmount",
     "lucro antes das receitas e despesas financeiras": "operatingProfitAmount",
     "lucro antes de irpj e csll": "pretaxProfitAmount",
@@ -1755,6 +1796,7 @@
     "provisao de garantias": "provisions",
     "provisao devedores duvidosos": "tradeDebtorsAmount",
     "provisao dos impostos": "incomeTaxExpenseRefundAmount",
+    "provisao judicial": "provisions",
     "provisao p imposto renda e contrib social": "incomeTaxExpenseRefundAmount",
     "provisao para contingencias": "provisions",
     "provisao para contingencias civeis": "provisions",
@@ -1783,6 +1825,7 @@
     "provisao para riscos trabalhistas": "provisions",
     "provisao para riscos tributarios civeis e trabalhistas": "provisions",
     "provisoes fiscais previdenciarias trabalhistas e civeis": "provisions",
+    "provisoes judiciais": "provisions",
     "provisoes para contingencias": "provisions",
     "provisoes para demandas judiciais": "provisions",
     "provisoes para ir e csl": "incomeTaxExpenseRefundAmount",
@@ -1826,6 +1869,7 @@
     "resultado antes da cs e ir": "pretaxProfitAmount",
     "resultado antes da provisao para imposto de renda e da contribuicao social": "pretaxProfitAmount",
     "resultado antes das despesas e receitas financeiras liquidas e tributos": "operatingProfitAmount",
+    "resultado antes das despesas financeiras liquidas e impostos": "operatingProfitAmount",
     "resultado antes das receitas despesas financeiras liquidas e impostos": "operatingProfitAmount",
     "resultado antes das receitas e despesas financeiras": "operatingProfitAmount",
     "resultado antes do efeito financeiro": "operatingProfitAmount",
@@ -1876,6 +1920,8 @@
     "total dos passivos circulantes": "financialLiabilitiesShortTerm",
     "total dos passivos nao circulantes": "financialLiabilitiesLongTerm",
     "total geral do ativo": "totalAssetsAmount",
+    "utilizacao de caixa em atividades de investimentos": "netCashInvestmentAmount",
+    "utilizacao de caixa nas atividades de investimentos": "netCashInvestmentAmount",
     "valores mobiliarios": "financialAssetsAmount"
   },
   "alias_conflicts": {
@@ -2058,7 +2104,7 @@
     "sbs_fields_with_aliases": 33,
     "sbs_fields_new_no_aliases": 10,
     "sbs_fields_needs_review": 6,
-    "alias_index_unique": 491,
+    "alias_index_unique": 500,
     "alias_conflicts": 14,
     "unmapped_old_anchors": 6
   }

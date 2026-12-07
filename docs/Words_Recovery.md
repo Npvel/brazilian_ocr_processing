@@ -100,14 +100,21 @@ If the GET fails or returns nothing, call `process(data)` — the fallback — r
    is the one place where the module SETS a period.
    - **When:** it runs right after the zones, before the recovery above, so the recovery grid inherits the
      corrected periods.
-   - **What:** outside the zones, every figure takes the period its column's header prints — a date, a year
-     or a range compared with the closing date / DURATION. `period_src` keeps the provider tag,
-     `period_header` the header text.
+   - **What:** outside the zones, every figure takes the period its column's header prints — a date, a month
+     («Jun/25», «Dez/24», «Dezembro/2024», since 2026-12-07), a year or a range compared with the closing date /
+     DURATION. `period_src` keeps the provider tag, `period_header` the header text.
+   - **Sub-period labels** (since 2026-12-07, Braskem 4316809, user decision D1): «2ºTrim.2025», «2T25», «1S25»,
+     «06M25» (also split over two or three adjacent words) on a header line that ALSO prints the year-to-date
+     columns («2ºTrim.2025 | 2ºTrim.2024 | Jun/25 | Jun/24») → `AMOUNT_N-2` when shorter than the year to date
+     (DURATION months, else the closing month); a line of such labels only resolves nothing (as before).
    - **Guards:**
      - a header line has ≥ 2 dated items and nothing else over the figure area (no figure, no running text);
      - its N / N-1 items alternate;
      - one table per header, down to the next header-like or text line;
-     - every figure column of the table stands under exactly one item.
+     - every figure column of the table stands under exactly one item; where items are printed tight (Braskem:
+       «2ºTrim.2025» and «2ºTrim.2024» 0.006 apart, one column under both within the margin), each column is
+       matched to the ONE item whose right edge it shares, one to one — 1Q26 notes p32 / p49 / p56 / p66 resolved
+       too (116 wrong periods → 2, the 2 left unchanged).
    - **A column the header proves is neither N nor N-1** (an older year-end — the Antepenúltimo column of a
      CVM DFP form —, an opening balance, a quarter) becomes `AMOUNT_N-2`, never exported (2026-11-12; before,
      «OTHER — left unchanged» kept COBASI's 2022 column as N-1). Unclear items (after the closing date) still

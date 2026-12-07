@@ -40,8 +40,8 @@ import re
 from collections import defaultdict
 from itertools import combinations, product
 
-from selection import (consolidado_filter, form_pages, passing_rows, pick_amounts, pick_cells, resolve_doc_type,
-                       row_passes, is_small_span)
+from selection import (cell_doubt, consolidado_filter, form_pages, passing_rows, pick_amounts, pick_cells,
+                       resolve_doc_type, row_passes, is_small_span)
 
 GROUPS = ["BALANCE_ASSETS_LST", "BALANCE_LIABILITIES_LST", "INCOME_STATEMENT_LST", "CASH_FLOW_LST"]
 PERIODS = ("AMOUNT_N", "AMOUNT_N-1")
@@ -643,6 +643,7 @@ def _n1_check(output, dt, cons):
 def compute(output, mapping_fields):
     """{"perspective", "fields": {field: {...}}, "checks": [...]} for a structured output."""
     cands, cons, fin_order = _candidates(output, mapping_fields or {})
+    dt = resolve_doc_type(output)
     per_period = {}
     checks = []
     for p in PERIODS:
@@ -686,6 +687,7 @@ def compute(output, mapping_fields):
         entry = {"statement": d["statement"]}
         used = set()
         review = False
+        doubts = []           # a figure the value is made of may not be its column's (selection.cell_doubt)
         for p in PERIODS:
             ch = per_period[p].get(f)
             if ch is None:
@@ -697,6 +699,12 @@ def compute(output, mapping_fields):
                 entry.setdefault("verified", {})[p] = ch["verified"]
             review |= ch["method"] in ("first_of_several", "figures_on_next_line")
             used.update(id(c["row"]) for c in ch["rows"])
+            for c in ch["rows"]:
+                # the row is red in the Excel (a second column of one perspective and period, two figures for one
+                # column): the field made of its figure says so too (manual test 2026-12-07, T1)
+                why = cell_doubt(c["row"], p, dt, cons) if isinstance(c.get("row"), dict) else None
+                if why:
+                    doubts.append(f"{p}: {why} — p{c['row'].get('page_nb')} «{c['row'].get('label') or '(no name)'}»")
         # a held-for-sale line is listed where an identity counted it in (held_for_sale+identity)
         hfs = [h for h in d.get("held_for_sale") or [] if id(h["row"]) in used]
         entry["rows"] = [{"page": c["row"].get("page_nb"), "label": c["row"].get("label") or c.get("caption"),
@@ -712,6 +720,9 @@ def compute(output, mapping_fields):
             # the whole N-1 column is another period: every N-1 value is wrong, whatever its own identities say
             review = True
             entry["review_reason"] = "; ".join(x for x in (entry.get("review_reason"), "AMOUNT_N-1: " + link["note"]) if x)
+        if doubts:
+            review = True
+            entry["review_reason"] = "; ".join(x for x in (entry.get("review_reason"), *dict.fromkeys(doubts)) if x)
         if review:
             entry["needs_review"] = True
         fields[f] = entry

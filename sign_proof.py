@@ -98,7 +98,9 @@ def _cells(rows):
     out = defaultdict(list)
     for r in rows:
         for c in r.get("columns", []):
-            if c.get("period") in ("AMOUNT_N", "AMOUNT_N-1"):
+            # a figure of a second column of the same perspective and period (Stage-1 step 2e) is no figure of
+            # that column: it takes part in no equation
+            if c.get("period") in ("AMOUNT_N", "AMOUNT_N-1") and not c.get("period_conflict"):
                 out[(c.get("account_type") or "", c["period"])].append((r, c))
     return out
 
